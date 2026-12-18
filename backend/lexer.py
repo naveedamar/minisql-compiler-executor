@@ -1,0 +1,143 @@
+from dataclasses import dataclass
+from .errors import MiniSQLError
+
+KEYWORDS = {
+    "SELECT", "FROM", "WHERE", "ORDER", "BY", "LIMIT",
+    "AND", "OR", "NOT", "ASC", "DESC", "AS", "EXPLAIN",
+    "TRUE", "FALSE", "NULL",
+}
+
+@dataclass
+class Token:
+    type: str
+    value: object
+    lexeme: str
+    line: int
+    col: int
+
+    def to_dict(self):
+        return {
+            "type": self.type,
+            "value": self.value,
+            "lexeme": self.lexeme,
+            "line": self.line,
+            "col": self.col,
+        }
+
+def tokenize(source):
+    tokens = []
+    i = 0
+    n = len(source)
+    line = 1
+    col = 1
+
+    while i < n:
+        ch = source[i]
+
+        if ch in (" ", "\t", "\r"):
+            i += 1
+            col += 1
+            continue
+
+        if ch == "\n":
+            i += 1
+            line += 1
+            col = 1
+            continue
+
+        if ch == "-" and i + 1 < n and source[i + 1] == "-":
+            while i < n and source[i] != "\n":
+                i += 1
+                col += 1
+            continue
+
+        start_line, start_col = line, col
+
+        if ch.isalpha() or ch == "_":
+            start = i
+            while i < n and (source[i].isalnum() or source[i] == "_"):
+                i += 1
+                col += 1
+            lexeme = source[start:i]
+            upper = lexeme.upper()
+            if upper in KEYWORDS:
+                tokens.append(Token(upper, upper, lexeme, start_line, start_col))
+            else:
+                tokens.append(Token("IDENT", lexeme, lexeme, start_line, start_col))
+            continue
+
+        if ch.isdigit() or (ch == "." and i + 1 < n and source[i + 1].isdigit()):
+            start = i
+            has_dot = False
+            while i < n and (source[i].isdigit() or (source[i] == "." and not has_dot)):
+                if source[i] == ".":
+                    has_dot = True
+                i += 1
+                col += 1
+            lexeme = source[start:i]
+            value = float(lexeme) if has_dot else int(lexeme)
+            tokens.append(Token("NUMBER", value, lexeme, start_line, start_col))
+            continue
+
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            col += 1
+            buf = []
+            closed = False
+            while i < n:
+                c = source[i]
+                if c == quote:
+                    if i + 1 < n and source[i + 1] == quote:
+                        buf.append(quote)
+                        i += 2
+                        col += 2
+                        continue
+                    closed = True
+                    i += 1
+                    col += 1
+                    break
+                if c == "\n":
+                    line += 1
+                    col = 1
+                else:
+                    col += 1
+                buf.append(c)
+                i += 1
+            if not closed:
+                raise MiniSQLError("Lexical", "Unterminated string literal", start_line, start_col)
+            val = "".join(buf)
+            tokens.append(Token("STRING", val, f"{quote}{val}{quote}", start_line, start_col))
+            continue
+
+        two = source[i:i + 2]
+        if two in ("<=", ">=", "!=", "<>"):
+            tokens.append(Token(two, two, two, start_line, start_col))
+            i += 2
+            col += 2
+            continue
+
+        single_map = {
+            "=": "=",
+            "<": "<",
+            ">": ">",
+            "+": "+",
+            "-": "-",
+            "*": "*",
+            "/": "/",
+            "%": "%",
+            "(": "(",
+            ")": ")",
+            ",": ",",
+            ";": ";",
+        }
+        if ch in single_map:
+            tokens.append(Token(single_map[ch], ch, ch, start_line, start_col))
+            i += 1
+            col += 1
+            continue
+
+        raise MiniSQLError("Lexical", f"Illegal character '{ch}'", start_line, start_col)
+
+    tokens.append(Token("EOF", None, "", line, col))
+    return tokens
