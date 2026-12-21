@@ -1,60 +1,168 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-theme="dark">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MiniSQL — Phase-Visualizing Compiler</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='minisql.css') }}">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>MiniSQL — SQL Workbench</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='minisql.css') }}">
+  <script src="{{ url_for('static', filename='editor.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='minisql.js') }}" defer></script>
 </head>
-<body>
-<header>
-  <h1>MiniSQL</h1>
-  <span>Phase-Visualizing Compiler &amp; Executor for CSV Data</span>
-</header>
-<main>
-  <div class="controls">
-    <div class="card">
-      <h2>SQL Query</h2>
-      <textarea id="query" rows="5">SELECT name, price, category FROM products WHERE price > 2 * 50 AND NOT (stock = 0) ORDER BY price DESC LIMIT 5;</textarea>
-      <div class="actions">
-        <button onclick="runQuery()">Run Query</button>
-        <button onclick="loadSample('EXPLAIN SELECT name, price FROM products WHERE price > 2 * 50 OR FALSE;')">EXPLAIN Sample</button>
-      </div>
+<body data-run-url="{{ url_for('api_run') }}" data-dataset-url="{{ url_for('api_dataset') }}">
+  <a class="skip-link" href="#query">Skip to SQL editor</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">&gt;_</span><span>MiniSQL</span></div>
+      <nav class="header-actions" aria-label="Workbench links">
+        <button type="button" id="docs-open" class="quiet">Docs</button>
+        <a href="https://github.com/naveedamar/minisql-compiler-executor">GitHub <span aria-hidden="true">↗</span></a>
+        <button type="button" id="theme" class="button theme-button"><span id="theme-icon" aria-hidden="true">☼</span><span id="theme-text">Light mode</span></button>
+      </nav>
     </div>
-    <div class="card">
-      <h2>CSV Data</h2>
-      <textarea id="csv" rows="5">{{ sample_csv }}</textarea>
-      <div class="actions">
-        <input type="file" id="csvFile" accept=".csv" onchange="uploadCsv(event)">
-      </div>
-    </div>
-  </div>
+  </header>
 
-  <div id="error" class="error-box"></div>
+  <main class="workbench">
+    <div class="workspace-title">
+      <h1>SQL Workbench</h1>
+      <p>Query CSV data and inspect each stage of compilation.</p>
+    </div>
 
-  <div class="grid">
-    <div class="card full">
-      <h2>Execution Result</h2>
-      <div id="result"></div>
+    <div class="workspace" id="workspace">
+      <section class="panel editor-panel" id="editor-panel" aria-labelledby="editor-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="editor-title"><span class="heading-icon" aria-hidden="true">&gt;_</span> SQL Editor</h2>
+          </div>
+          <select id="examples" aria-label="Load an example query">
+            <option value="">Examples</option>
+            <option value="filter">Filter and sort</option>
+            <option value="projection">Computed columns</option>
+            <option value="boolean">Boolean expressions</option>
+            <option value="wildcard">All columns</option>
+          </select>
+        </div>
+        <div class="code-editor" id="code-editor">
+          <div class="gutter" id="gutter" aria-hidden="true"></div>
+          <pre class="code-display" id="code-display" aria-hidden="true"></pre>
+          <textarea id="query" aria-label="SQL query" aria-describedby="editor-shortcut" aria-errormessage="query-error" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off">SELECT name, price, category
+FROM products
+WHERE price > 2 * 50
+  AND NOT (stock = 0)
+ORDER BY price DESC
+LIMIT 5;</textarea>
+        </div>
+        <p id="query-error" class="inline-message error" role="alert" hidden></p>
+        <div class="editor-actions">
+          <div class="action-group">
+            <button type="button" id="run" class="button primary"><span aria-hidden="true">▸</span> <span id="run-label">Run Query</span></button>
+            <button type="button" id="explain" class="button">Explain</button>
+            <span id="editor-shortcut" class="shortcut"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
+          </div>
+          <div class="action-group">
+            <button type="button" id="copy-query" class="quiet">Copy SQL</button>
+            <button type="button" id="clear-query" class="quiet">Clear</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="workspace-divider" class="workspace-divider" role="separator" aria-label="SQL editor width" aria-orientation="vertical" aria-controls="editor-panel" aria-valuemin="35" aria-valuemax="72" aria-valuenow="59" tabindex="0"></div>
+
+      <section class="panel dataset-panel" id="dataset-panel" aria-labelledby="dataset-title">
+        <div class="panel-heading">
+          <h2 id="dataset-title"><span class="heading-icon" aria-hidden="true">▤</span> Dataset</h2>
+          <button type="button" id="choose-csv" class="button"><span aria-hidden="true">↑</span> Upload CSV</button>
+          <input type="file" id="csv-file" accept=".csv,text/csv" aria-label="Upload a CSV file" hidden>
+        </div>
+        <div class="dataset-meta">
+          <div class="file-details">
+            <span id="dataset-name">sample_products.csv</span>
+            <span id="dataset-stats" class="muted">Reading dataset…</span>
+          </div>
+          <button type="button" id="reset-dataset" class="quiet">Load sample</button>
+        </div>
+        <div class="dataset-toolbar">
+          <div class="segmented" role="group" aria-label="Dataset view">
+            <button type="button" id="dataset-preview" aria-pressed="true" aria-controls="preview">Preview</button>
+            <button type="button" id="dataset-source" aria-pressed="false" aria-controls="csv">CSV source</button>
+          </div>
+          <span id="preview-limit" class="muted" hidden></span>
+        </div>
+        <p id="dataset-error" class="inline-message error" role="status" hidden></p>
+        <div id="preview" class="dataset-content table-scroll" tabindex="0" role="region" aria-label="Dataset preview"><p class="empty">Reading dataset…</p></div>
+        <textarea id="csv" class="dataset-content csv-source" aria-label="CSV source" spellcheck="false" wrap="off" hidden>{{ sample_csv }}</textarea>
+        <div id="drop-zone" class="drop-zone">Drop a CSV file to replace this dataset</div>
+      </section>
     </div>
-    <div class="card">
-      <h2>1. Tokens (Lexer)</h2>
-      <div id="tokens"></div>
+
+    <section class="panel compiler" id="compiler" aria-labelledby="compiler-title">
+      <div class="panel-heading compiler-heading">
+        <h2 id="compiler-title"><span class="heading-icon" aria-hidden="true">≡</span> Compiler Output</h2>
+        <span id="output-mode" class="muted"></span>
+      </div>
+      <div class="output-tabs" role="tablist" aria-label="Compiler output">
+        <button type="button" id="tab-results" role="tab" aria-controls="output-results" aria-selected="true">Query Results</button>
+        <button type="button" id="tab-tokens" role="tab" aria-controls="output-tokens" aria-selected="false" tabindex="-1">Tokens</button>
+        <button type="button" id="tab-ast" role="tab" aria-controls="output-ast" aria-selected="false" tabindex="-1">Abstract Syntax Tree</button>
+        <button type="button" id="tab-symbols" role="tab" aria-controls="output-symbols" aria-selected="false" tabindex="-1">Symbol Table</button>
+        <button type="button" id="tab-optimizations" role="tab" aria-controls="output-optimizations" aria-selected="false" tabindex="-1">Optimizations</button>
+        <button type="button" id="tab-plan" role="tab" aria-controls="output-plan" aria-selected="false" tabindex="-1">Execution Plan</button>
+      </div>
+      <div id="output-results" class="tab-panel" role="tabpanel" aria-labelledby="tab-results" tabindex="0">
+        <div class="results-toolbar">
+          <span id="result-count">No query run</span>
+          <div class="action-group">
+            <button type="button" id="copy-results" class="button" disabled>Copy results</button>
+            <button type="button" id="export-results" class="button" disabled>Export CSV <span aria-hidden="true">↓</span></button>
+          </div>
+        </div>
+        <div id="result" class="table-scroll" tabindex="0" role="region" aria-label="SQL query results"><p class="empty">Run a query to see results.</p></div>
+        <div id="pagination" class="pagination" hidden>
+          <span id="page-range"></span>
+          <div class="action-group">
+            <button type="button" id="previous-page" class="button">Previous</button>
+            <button type="button" id="next-page" class="button">Next</button>
+          </div>
+        </div>
+      </div>
+      <div id="output-tokens" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-tokens" tabindex="0" hidden></div>
+      <div id="output-ast" class="tab-panel" role="tabpanel" aria-labelledby="tab-ast" tabindex="0" hidden>
+        <div class="results-toolbar">
+          <div class="segmented" role="group" aria-label="AST version">
+            <button type="button" id="original-ast" aria-pressed="true">Parsed</button>
+            <button type="button" id="optimized-ast" aria-pressed="false">Optimized</button>
+          </div>
+        </div>
+        <pre id="ast" class="ast-code" tabindex="0" aria-label="Abstract syntax tree"></pre>
+      </div>
+      <div id="output-symbols" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-symbols" tabindex="0" hidden></div>
+      <div id="output-optimizations" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-optimizations" tabindex="0" hidden></div>
+      <div id="output-plan" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-plan" tabindex="0" hidden></div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <div class="status-inner">
+      <div class="status-copy"><span class="status-dot" id="status-dot" data-state="idle" aria-hidden="true"></span><span id="status" role="status">Ready</span></div>
+      <div class="status-details"><span id="run-stats"></span><span id="cursor-position">Ln 1, Col 1</span></div>
     </div>
-    <div class="card">
-      <h2>2. Abstract Syntax Tree (Parser)</h2>
-      <pre id="ast"></pre>
+  </footer>
+
+  <dialog id="docs" aria-labelledby="docs-title">
+    <div class="panel-heading">
+      <h2 id="docs-title">MiniSQL quick reference</h2>
+      <form method="dialog"><button class="button" id="docs-close" autofocus>Close</button></form>
     </div>
-    <div class="card">
-      <h2>3. Symbol Table (Semantic)</h2>
-      <div id="symbols"></div>
+    <div class="docs-body">
+      <pre>SELECT expression [AS alias], …
+FROM dataset
+[WHERE expression]
+[ORDER BY expression [ASC | DESC], …]
+[LIMIT count]</pre>
+      <p><code>FROM</code> names the active CSV. <code>SELECT *</code> returns all columns. Column names are case-insensitive.</p>
+      <p>Use <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run. <strong>Explain</strong> runs the query and opens its plan. Use the other output tabs to inspect intermediate stages.</p>
+      <p><a href="https://github.com/naveedamar/minisql-compiler-executor#sql-grammar">Full SQL grammar and CSV rules ↗</a></p>
     </div>
-    <div class="card">
-      <h2>4. Optimizations &amp; Execution Plan</h2>
-      <pre id="plan"></pre>
-    </div>
-  </div>
-</main>
-<script src="{{ url_for('static', filename='minisql.js') }}"></script>
+  </dialog>
 </body>
 </html>

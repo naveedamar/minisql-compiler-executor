@@ -1,68 +1,595 @@
-function loadSample(q) {
-  document.getElementById('query').value = q;
-  runQuery();
-}
-function uploadCsv(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => { document.getElementById('csv').value = reader.result; };
-  reader.readAsText(file);
-}
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-}
-async function runQuery() {
-  const query = document.getElementById('query').value;
-  const csv = document.getElementById('csv').value;
-  try {
-    const res = await fetch('/api/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, csv })
+(() => {
+  "use strict";
+
+  const { Editor, escapeHtml, sqlTokens } = window.MiniSQLEditor;
+  const byId = id => document.getElementById(id);
+  const number = new Intl.NumberFormat();
+  const sampleName = "sample_products.csv";
+  const resultPageSize = 25;
+  const preferenceKey = "minisql-workbench-v1";
+  const query = byId("query");
+  const csv = byId("csv");
+  const sampleCsv = csv.value;
+  const sampleQuery = query.value;
+  const editor = new Editor(query, byId("code-display"), byId("gutter"), byId("cursor-position"));
+  const result = byId("result");
+  const datasetPanel = byId("dataset-panel");
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  const examples = {
+    filter: sampleQuery,
+    projection: "SELECT name, price, price * stock AS inventory_value\nFROM products\nORDER BY price * stock DESC\nLIMIT 5;",
+    boolean: "SELECT name, price >= 100 AS premium, NOT (stock = 0) AS in_stock\nFROM products\nORDER BY price DESC;",
+    wildcard: "SELECT *\nFROM products\nLIMIT 10;"
+  };
+
+  function readPreferences() {
+    try {
+      return JSON.parse(localStorage.getItem(preferenceKey)) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  const preferences = readPreferences();
+  let theme = preferences.theme === "light" ? "light" : "dark";
+  let split = Number.isFinite(preferences.split) ? Math.max(35, Math.min(72, preferences.split)) : 59;
+  let activeTab = tabs.some(tab => tab.id === preferences.tab) ? preferences.tab : "tab-results";
+  let datasetView = preferences.datasetView === "source" ? "source" : "preview";
+  let astView = "parsed";
+  let datasetName = sampleName;
+  let datasetEdited = false;
+  let uploadVersion = 0;
+  let previewTimer;
+  let previewRequest;
+  let runRequest;
+  let report = null;
+  let resultPage = 0;
+  let stale = false;
+
+  function savePreferences() {
+    try {
+      localStorage.setItem(preferenceKey, JSON.stringify({ theme, split, tab: activeTab, datasetView }));
+    } catch {
+      // The workbench also runs with browser storage disabled.
+    }
+  }
+
+  function applyTheme() {
+    document.documentElement.dataset.theme = theme;
+    const light = theme === "light";
+    byId("theme-text").textContent = light ? "Dark mode" : "Light mode";
+    byId("theme-icon").textContent = light ? "◐" : "☼";
+  }
+
+  function applySplit() {
+    const workspace = byId("workspace");
+    workspace.style.setProperty("--editor-share", split + "fr");
+    workspace.style.setProperty("--dataset-share", (100 - split) + "fr");
+    const divider = byId("workspace-divider");
+    divider.setAttribute("aria-valuenow", String(split));
+    divider.setAttribute("aria-valuetext", split + "% editor width");
+  }
+
+  function status(state, message, stats = "") {
+    byId("status-dot").dataset.state = state;
+    byId("status").textContent = message;
+    byId("run-stats").textContent = stats;
+  }
+
+  function count(value, singular, plural = singular + "s") {
+    return number.format(value) + " " + (value === 1 ? singular : plural);
+  }
+
+  function describeError(error) {
+    if (!error) return "";
+    const position = error.line ? " · Line " + error.line + (error.col ? ", column " + error.col : "") : "";
+    const suggestions = error.suggestions?.length ? " Did you mean " + error.suggestions.join(", ") + "?" : "";
+    return error.phase + " error" + position + " — " + error.message + suggestions;
+  }
+
+  function message(id, text) {
+    const element = byId(id);
+    element.textContent = text;
+    element.hidden = !text;
+  }
+
+  function empty(text) {
+    return '<p class="empty">' + escapeHtml(text) + '</p>';
+  }
+
+  function presentCell(value) {
+    if (value === null) return '<td class="null">NULL</td>';
+    const attrs = typeof value === "number" ? ' class="cell-number"' : "";
+    return "<td" + attrs + ">" + escapeHtml(value ?? "") + "</td>";
+  }
+
+  function dataTable(columns, rows, options = {}) {
+    const schema = options.schema;
+    const headings = columns.map(name => '<th scope="col">' + escapeHtml(name) +
+      (schema ? '<span class="cell-type">' + escapeHtml(schema[name]?.type ?? "") + '</span>' : "") + '</th>');
+    const start = options.start ?? 0;
+    return '<table><thead><tr><th scope="col" class="row-number" aria-label="Row">#</th>' + headings.join("") +
+      '</tr></thead><tbody>' + rows.map((row, index) =>
+        '<tr><th scope="row" class="row-number">' + number.format(start + index + 1) + "</th>" +
+        columns.map(name => presentCell(row[name])).join("") + "</tr>"
+      ).join("") + "</tbody></table>";
+  }
+
+  function technicalTable(columns, rows) {
+    return '<table><thead><tr>' + columns.map(name => '<th scope="col">' + escapeHtml(name) + '</th>').join("") +
+      '</tr></thead><tbody>' + rows.map(row => "<tr>" + row.map(value =>
+        '<td class="mono">' + escapeHtml(value) + '</td>').join("") + "</tr>").join("") + "</tbody></table>";
+  }
+
+  function list(items) {
+    return '<ol class="phase-list">' + items.map(item =>
+      '<li><code>' + escapeHtml(item) + '</code></li>').join("") + '</ol>';
+  }
+
+  async function requestJSON(url, payload, signal) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal
     });
-    renderReport(await res.json());
-  } catch {
-    renderReport({ error: { phase: 'Request', message: 'Could not load the compiler response.' } });
+    // Match whole JSON strings as well as numbers so digit sequences inside strings stay untouched.
+    const json = (await response.text()).replace(
+      /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/gs,
+      token => /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token)) ? JSON.stringify(token) : token
+    );
+    const data = JSON.parse(json);
+    if (!response.ok && !data?.error) throw new Error("Unexpected API response");
+    return data;
   }
-}
-function renderReport(data) {
-  const errBox = document.getElementById('error');
-  if (data.error) {
-    errBox.style.display = 'block';
-    const pos = data.error.line ? ` (line ${data.error.line}, col ${data.error.col})` : '';
-    const sug = data.error.suggestions && data.error.suggestions.length ? ` Did you mean: ${data.error.suggestions.join(', ')}?` : '';
-    errBox.textContent = `[${data.error.phase} Error]${pos}: ${data.error.message}${sug}`;
-  } else {
-    errBox.style.display = 'none';
+
+  function setDatasetView(view) {
+    datasetView = view;
+    byId("dataset-preview").setAttribute("aria-pressed", String(view === "preview"));
+    byId("dataset-source").setAttribute("aria-pressed", String(view === "source"));
+    byId("preview").hidden = view !== "preview";
+    csv.hidden = view !== "source";
+    byId("preview-limit").hidden = view !== "preview" || !byId("preview-limit").textContent;
+    savePreferences();
   }
-  document.getElementById('tokens').innerHTML = (data.tokens || []).map(t => `<span class="pill">${escapeHtml(t.type)}: ${escapeHtml(JSON.stringify(t.value))}</span>`).join('');
-  document.getElementById('ast').textContent = data.ast ? JSON.stringify(data.ast, null, 2) : '';
-  const symEntries = Object.values(data.symbol_table || {});
-  document.getElementById('symbols').innerHTML = symEntries.length
-    ? `<table><tr><th>Column</th><th>Inferred Type</th></tr>${symEntries.map(s => `<tr><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.type)}</td></tr>`).join('')}</table>`
-    : '';
-  const planLines = [];
-  if (data.optimizations && data.optimizations.length) {
-    planLines.push('Optimizations:');
-    data.optimizations.forEach(o => planLines.push('  - ' + o));
-  } else {
-    planLines.push('Optimizations: (none)');
+
+  function updateDatasetName() {
+    const name = byId("dataset-name");
+    name.textContent = datasetName + (datasetEdited ? " (edited)" : "");
+    name.title = name.textContent;
   }
-  if (data.plan && data.plan.length) {
-    planLines.push('\nExecution Plan:');
-    data.plan.forEach((p, idx) => planLines.push(`  ${idx + 1}. ${p}`));
+
+  async function updatePreview(source) {
+    previewRequest?.abort();
+    const task = new AbortController();
+    previewRequest = task;
+    try {
+      const preview = await requestJSON(document.body.dataset.datasetUrl, { csv: source }, task.signal);
+      if (previewRequest !== task) return;
+      if (preview.error) {
+        message("dataset-error", describeError(preview.error));
+        byId("dataset-stats").textContent = "Invalid dataset";
+        byId("preview").innerHTML = empty("Check the CSV source and try again.");
+        return;
+      }
+      byId("dataset-stats").textContent = count(preview.row_count, "row") + " · " + count(preview.columns.length, "column");
+      const limit = byId("preview-limit");
+      limit.textContent = preview.row_count > preview.rows.length ? "First " + preview.rows.length + " rows" : "";
+      limit.hidden = datasetView !== "preview" || !limit.textContent;
+      byId("preview").innerHTML = dataTable(preview.columns, preview.rows, { schema: preview.symbol_table }) +
+        (preview.rows.length ? "" : empty("This dataset contains headers and no data rows."));
+    } catch {
+      if (previewRequest !== task || task.signal.aborted) return;
+      byId("dataset-stats").textContent = "Preview unavailable";
+      byId("preview").innerHTML = empty("Could not load the dataset preview.");
+      message("dataset-error", "Check your connection or try reopening the dataset.");
+    } finally {
+      if (previewRequest === task) previewRequest = null;
+    }
   }
-  document.getElementById('plan').textContent = planLines.join('\n');
-  const cols = data.columns || [];
-  const rows = data.rows || [];
-  document.getElementById('result').innerHTML = cols.length
-    ? `<table><tr>${cols.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${cols.map(c => `<td>${escapeHtml(r[c] === null ? 'NULL' : r[c])}</td>`).join('')}</tr>`).join('')}</table>`
-    : '<span style="color:#94a3b8">No rows</span>';
-}
-runQuery();
+
+  function schedulePreview(delay = 0) {
+    clearTimeout(previewTimer);
+    previewRequest?.abort();
+    previewRequest = null;
+    message("dataset-error", "");
+    byId("preview-limit").textContent = "";
+    byId("preview-limit").hidden = true;
+    const source = csv.value;
+    if (!source.trim()) {
+      byId("dataset-stats").textContent = "No data";
+      byId("preview").innerHTML = empty("Upload a CSV, load the sample, or edit the CSV source.");
+      return;
+    }
+    byId("dataset-stats").textContent = "Reading dataset…";
+    byId("preview").innerHTML = empty("Reading dataset…");
+    if (delay) previewTimer = setTimeout(() => updatePreview(source), delay);
+    else updatePreview(source);
+  }
+
+  function replaceDataset(value, name) {
+    csv.value = value;
+    datasetName = name;
+    datasetEdited = false;
+    updateDatasetName();
+    setDatasetView("preview");
+    invalidateRun();
+    schedulePreview();
+  }
+
+  async function upload(file) {
+    if (!file) return;
+    const version = ++uploadVersion;
+    if (!/\.csv$/i.test(file.name)) {
+      message("dataset-error", "Choose a file with a .csv extension.");
+      return;
+    }
+    try {
+      const bytes = await file.arrayBuffer();
+      const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (version === uploadVersion) replaceDataset(value, file.name);
+    } catch {
+      if (version === uploadVersion) message("dataset-error", "Could not read this file as UTF-8 CSV.");
+    }
+  }
+
+  function renderAst() {
+    const tree = astView === "optimized" ? report?.optimized_ast : report?.ast;
+    byId("ast").textContent = tree ? JSON.stringify(tree, null, 2) : "No AST available for this run.";
+    byId("original-ast").setAttribute("aria-pressed", String(astView === "parsed"));
+    byId("optimized-ast").setAttribute("aria-pressed", String(astView === "optimized"));
+  }
+
+  function renderPhase() {
+    const missing = "No data available for this phase.";
+    if (activeTab === "tab-tokens") {
+      const tokens = report?.tokens ?? [];
+      byId("output-tokens").innerHTML = tokens.length ? technicalTable(
+        ["Type", "Lexeme", "Value", "Line", "Column"],
+        tokens.map(token => [
+          token.type, JSON.stringify(token.lexeme),
+          token.type === "NUMBER" && typeof token.value === "string" ? token.value : JSON.stringify(token.value),
+          token.line, token.col
+        ])
+      ) : empty(missing);
+    } else if (activeTab === "tab-ast") {
+      renderAst();
+    } else if (activeTab === "tab-symbols") {
+      const symbols = Object.values(report?.symbol_table ?? {});
+      byId("output-symbols").innerHTML = symbols.length ? technicalTable(
+        ["Column", "Type", "Nullable"], symbols.map(symbol => [symbol.name, symbol.type, symbol.nullable ? "Yes" : "No"])
+      ) : empty(missing);
+    } else if (activeTab === "tab-optimizations") {
+      const changes = report?.optimizations ?? [];
+      byId("output-optimizations").innerHTML = changes.length ? list(changes) :
+        empty(report?.optimized_ast ? "No optimizations applied." : missing);
+    } else if (activeTab === "tab-plan") {
+      const steps = report?.plan ?? [];
+      byId("output-plan").innerHTML = steps.length ? list(steps) : empty(missing);
+    }
+  }
+
+  function setTab(id, focus = false) {
+    activeTab = id;
+    for (const tab of tabs) {
+      const selected = tab.id === id;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      byId(tab.getAttribute("aria-controls")).hidden = !selected;
+      if (selected && focus) tab.focus();
+    }
+    renderPhase();
+    savePreferences();
+  }
+
+  function renderResults() {
+    const rows = report?.rows ?? [];
+    const columns = report?.columns ?? [];
+    const start = resultPage * resultPageSize;
+    const end = Math.min(start + resultPageSize, rows.length);
+    const failed = Boolean(report?.error);
+    const loading = Boolean(runRequest);
+    byId("copy-results").disabled = loading || failed || columns.length === 0;
+    byId("export-results").disabled = byId("copy-results").disabled;
+    byId("result-count").textContent = loading ? "Running query…" :
+      failed ? "Query failed" : report ? count(rows.length, "row") + (stale ? " · Previous run" : "") : "No query run";
+    byId("pagination").hidden = failed || rows.length <= resultPageSize;
+    byId("previous-page").disabled = resultPage === 0;
+    byId("next-page").disabled = end >= rows.length;
+    byId("page-range").textContent = rows.length ? number.format(start + 1) + "–" + number.format(end) + " of " + number.format(rows.length) : "";
+    if (failed) result.innerHTML = empty("Query failed. Review the diagnostic above the editor controls.");
+    else if (columns.length) result.innerHTML = dataTable(columns, rows.slice(start, end), { start }) +
+      (rows.length ? "" : empty("Query completed without matching rows."));
+    else result.innerHTML = empty(loading ? "Waiting for the compiler…" : "Run a query to see results.");
+  }
+
+  function running(value) {
+    byId("run").disabled = value;
+    byId("explain").disabled = value;
+    byId("run-label").textContent = value ? "Running…" : "Run Query";
+    byId("compiler").setAttribute("aria-busy", String(value));
+  }
+
+  function invalidateRun() {
+    const interrupted = Boolean(runRequest);
+    if (runRequest) runRequest.abort();
+    runRequest = null;
+    running(false);
+    editor.showDiagnostic(null, null);
+    query.removeAttribute("aria-invalid");
+    message("query-error", "");
+    if (report?.error) {
+      report = null;
+      renderPhase();
+    }
+    stale = Boolean(report);
+    byId("output-mode").textContent = stale ? "Previous run" : "";
+    status("idle", stale ? "Inputs changed · run to refresh" : interrupted ? "Run canceled" : "Ready");
+    renderResults();
+  }
+
+  async function run(explain = false) {
+    if (runRequest) return;
+    const source = query.value;
+    const dataset = csv.value;
+    if (!source.trim() || !dataset.trim()) {
+      report = { error: { phase: "Input", message: !source.trim() ? "Enter a SQL query." : "Add a CSV dataset before running." } };
+      resultPage = 0;
+      stale = false;
+      byId("output-mode").textContent = "";
+      message("query-error", describeError(report.error));
+      if (!source.trim()) query.setAttribute("aria-invalid", "true");
+      setTab("tab-results");
+      renderResults();
+      status("error", "Input required");
+      (source.trim() ? byId("choose-csv") : query).focus();
+      return;
+    }
+
+    const task = new AbortController();
+    runRequest = task;
+    report = null;
+    stale = false;
+    resultPage = 0;
+    message("query-error", "");
+    query.removeAttribute("aria-invalid");
+    editor.showDiagnostic(null, null);
+    byId("output-mode").textContent = "";
+    status("busy", "Running query…");
+    running(true);
+    renderResults();
+    renderPhase();
+    const started = performance.now();
+    const firstToken = sqlTokens(source).find(token => !["plain", "comment"].includes(token.kind));
+    const prefix = explain && firstToken?.value.toUpperCase() !== "EXPLAIN" ? "EXPLAIN\n" : "";
+    try {
+      const response = await requestJSON(document.body.dataset.runUrl, { query: prefix + source, csv: dataset }, task.signal);
+      if (runRequest !== task) return;
+      report = response;
+    } catch {
+      if (runRequest !== task || task.signal.aborted) return;
+      report = { error: { phase: "Request", message: "Could not load the compiler response. Try again." } };
+    }
+    runRequest = null;
+    running(false);
+    const elapsed = number.format(Math.round(performance.now() - started)) + " ms round trip";
+    if (report.error) {
+      const sqlDiagnostic = ["Lexical", "Syntax", "Semantic", "Runtime"].includes(report.error.phase);
+      const error = { ...report.error };
+      if (sqlDiagnostic && error.line && prefix) error.line = Math.max(1, error.line - 1);
+      if (sqlDiagnostic) {
+        query.setAttribute("aria-invalid", "true");
+        editor.showDiagnostic(error.line, error.col);
+      }
+      message("query-error", describeError(error));
+      status("error", "Query failed", elapsed);
+      if (explain) setTab("tab-results");
+    } else {
+      byId("output-mode").textContent = report.explain ? "EXPLAIN" : "SELECT";
+      const stats = count(report.rows.length, "row") + " · " + count(report.tokens.length, "token") + " · " + elapsed;
+      status("success", report.explain ? "Explain complete" : "Query complete", stats);
+      if (explain || report.explain) setTab("tab-plan");
+    }
+    renderResults();
+    renderPhase();
+  }
+
+  function delimited(columns, rows, separator, lineEnding) {
+    function field(value) {
+      if (value === null || value === undefined) return separator === "\t" ? "NULL" : "";
+      const text = String(value);
+      return text.includes(separator) || /["\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+    }
+    return [columns, ...rows.map(row => columns.map(name => row[name]))]
+      .map(values => values.map(field).join(separator)).join(lineEnding) + lineEnding;
+  }
+
+  async function copyText(text, label) {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const active = document.activeElement;
+      const input = document.createElement("textarea");
+      input.value = text;
+      input.setAttribute("readonly", "");
+      input.className = "clipboard-buffer";
+      document.body.append(input);
+      input.select();
+      let copied = false;
+      try {
+        copied = Boolean(document.execCommand?.("copy"));
+      } catch {
+        // Reports the failure below when neither clipboard path is available.
+      } finally {
+        input.remove();
+        active?.focus();
+      }
+      if (!copied) {
+        status("error", "Clipboard unavailable");
+        return;
+      }
+    }
+    status("success", label, byId("run-stats").textContent);
+  }
+
+  function exportResults() {
+    if (byId("export-results").disabled) return;
+    const data = delimited(report.columns, report.rows, ",", "\r\n");
+    const url = URL.createObjectURL(new Blob([data], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "minisql-results.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status("success", "CSV downloaded", byId("run-stats").textContent);
+  }
+
+  function on(id, event, handler) {
+    byId(id).addEventListener(event, handler);
+  }
+
+  on("theme", "click", () => {
+    theme = theme === "dark" ? "light" : "dark";
+    applyTheme();
+    savePreferences();
+  });
+
+  const docs = byId("docs");
+  on("docs-open", "click", () => docs.showModal());
+  docs.addEventListener("click", event => { if (event.target === docs) docs.close(); });
+  docs.addEventListener("close", () => byId("docs-open").focus());
+
+  on("examples", "change", event => {
+    const example = examples[event.target.value];
+    if (example) {
+      editor.setValue(example);
+      query.focus();
+    }
+    event.target.value = "";
+  });
+  on("query", "input", invalidateRun);
+  on("run", "click", () => run());
+  on("explain", "click", () => run(true));
+  on("clear-query", "click", () => {
+    editor.setValue("");
+    query.focus();
+  });
+  on("copy-query", "click", () => {
+    if (query.value) copyText(query.value, "SQL copied");
+    else status("idle", "No SQL to copy");
+  });
+  document.addEventListener("keydown", event => {
+    if (!docs.open && event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+      event.preventDefault();
+      if (!event.repeat) run();
+    }
+  });
+
+  on("dataset-preview", "click", () => setDatasetView("preview"));
+  on("dataset-source", "click", () => setDatasetView("source"));
+  on("choose-csv", "click", () => byId("csv-file").click());
+  on("csv-file", "change", event => {
+    upload(event.target.files[0]);
+    event.target.value = "";
+  });
+  on("reset-dataset", "click", () => {
+    uploadVersion++;
+    replaceDataset(sampleCsv, sampleName);
+  });
+  on("csv", "input", () => {
+    uploadVersion++;
+    datasetEdited = true;
+    updateDatasetName();
+    invalidateRun();
+    schedulePreview(240);
+  });
+
+  let dragDepth = 0;
+  datasetPanel.addEventListener("dragenter", event => {
+    if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+    event.preventDefault();
+    dragDepth++;
+    datasetPanel.classList.add("is-dragging");
+  });
+  datasetPanel.addEventListener("dragover", event => {
+    if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  datasetPanel.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) datasetPanel.classList.remove("is-dragging");
+  });
+  datasetPanel.addEventListener("drop", event => {
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    event.preventDefault();
+    dragDepth = 0;
+    datasetPanel.classList.remove("is-dragging");
+    if (files.length > 1) message("dataset-error", "Drop one CSV file at a time.");
+    else upload(files[0]);
+  });
+
+  const divider = byId("workspace-divider");
+  let resizing = null;
+  function setSplit(value) {
+    split = Math.round(Math.max(35, Math.min(72, value)));
+    applySplit();
+  }
+  divider.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    const workspace = byId("workspace").getBoundingClientRect();
+    resizing = { id: event.pointerId, x: event.clientX, split, width: workspace.width - divider.offsetWidth };
+    divider.setPointerCapture(event.pointerId);
+  });
+  divider.addEventListener("pointermove", event => {
+    if (resizing?.id === event.pointerId) setSplit(resizing.split + (event.clientX - resizing.x) / resizing.width * 100);
+  });
+  divider.addEventListener("lostpointercapture", () => {
+    resizing = null;
+    savePreferences();
+  });
+  divider.addEventListener("keydown", event => {
+    const sizes = { ArrowLeft: split - 2, ArrowRight: split + 2, Home: 35, End: 72 };
+    if (!Object.hasOwn(sizes, event.key)) return;
+    event.preventDefault();
+    setSplit(sizes[event.key]);
+    savePreferences();
+  });
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => setTab(tab.id));
+    tab.addEventListener("keydown", event => {
+      const targets = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1
+      };
+      if (!Object.hasOwn(targets, event.key)) return;
+      event.preventDefault();
+      setTab(tabs[targets[event.key]].id, true);
+    });
+  });
+
+  on("original-ast", "click", () => { astView = "parsed"; renderAst(); });
+  on("optimized-ast", "click", () => { astView = "optimized"; renderAst(); });
+  on("copy-results", "click", () => {
+    if (!byId("copy-results").disabled) {
+      copyText(delimited(report.columns, report.rows, "\t", "\n"), "Results copied");
+    }
+  });
+  on("export-results", "click", exportResults);
+  on("previous-page", "click", () => { resultPage--; renderResults(); });
+  on("next-page", "click", () => { resultPage++; renderResults(); });
+
+  applyTheme();
+  applySplit();
+  setDatasetView(datasetView);
+  setTab(activeTab);
+  schedulePreview();
+  run();
+})();

@@ -23,7 +23,21 @@ Open `http://127.0.0.1:5000` in your browser.
 pytest
 ```
 
-The frontend syntax test uses Node.js when available and is skipped otherwise.
+The frontend syntax and interaction tests use Node.js when available and are
+skipped otherwise.
+
+## Workbench
+
+Run SQL with **Run Query** or **Ctrl+Enter** (**Cmd+Enter** on macOS). **Explain**
+runs the query and opens its execution plan. The other compiler tabs show the
+tokens, parsed and optimized ASTs, symbol table, optimization log, and results.
+The results table preserves SQL row order, and copying or exporting includes all
+result rows even when the table is paginated.
+
+Upload or drop a UTF-8 CSV file, edit **CSV source**, or choose **Load sample**.
+The preview shows up to six typed rows and gives counts for the entire dataset.
+The browser sends the CSV only to this application's Flask API. Browser storage
+contains the theme, panel width, dataset view, and selected output tab.
 
 ## Column names and API responses
 
@@ -33,13 +47,17 @@ must also be unique, including aliases that differ only in case. Use distinct
 labels are set before optimization so folding does not rename result columns.
 
 `POST /api/run` expects an `application/json` object with non-empty string
-fields `query` and `csv`. All API responses use the compiler report format.
+fields `query` and `csv`. Query responses use the compiler report format.
 The `error` field is `null` on success (200). Otherwise, it includes `phase`,
 `message`, `line`, `col`, and `suggestions`. Invalid request bodies return
 400, non-JSON media types return 415, SQL or CSV diagnostics return 422, and
 unexpected errors return 500. Reports encode non-finite numbers as JSON
 `null`. This affects serialization only and leaves expression evaluation
 unchanged.
+
+`POST /api/dataset` accepts a JSON object with a non-empty `csv` string. It uses
+the compiler's CSV validation and type inference to return `columns`,
+`symbol_table`, `row_count`, and up to six preview `rows` without executing SQL.
 
 ## SQL grammar
 

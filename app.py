@@ -6,7 +6,9 @@ from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import BadRequest, HTTPException, InternalServerError, UnsupportedMediaType
 
 from backend.compiler import compile_and_run, new_report
+from backend.csv_data import read_csv
 from backend.errors import MiniSQLError
+from backend.semantic import cast_value, infer_schema
 
 
 def json_safe(value):
@@ -40,6 +42,7 @@ class MiniSQLApp(Flask):
 
 app = MiniSQLApp(__name__)
 SAMPLE_CSV = Path(__file__).parent / "sample_products.csv"
+PREVIEW_ROWS = 6
 
 
 @app.route("/")
@@ -48,13 +51,7 @@ def index():
     return render_template("index.html", sample_csv=csv_text)
 
 
-@app.route("/api/run", methods=["POST", "OPTIONS"], merge_slashes=False)
-def api_run():
-    if request.method == "OPTIONS":
-        response = jsonify(new_report())
-        response.headers["Allow"] = "POST, OPTIONS"
-        return response
-
+def read_json_fields(*fields):
     if not request.is_json:
         raise UnsupportedMediaType("Content-Type must be application/json.")
     try:
@@ -63,15 +60,47 @@ def api_run():
         raise BadRequest("Request body must contain valid JSON.") from err
     if not isinstance(payload, dict):
         raise BadRequest("Request body must be a JSON object.")
-    for field in ("query", "csv"):
+    for field in fields:
         if not isinstance(payload.get(field), str) or not payload[field].strip():
             raise BadRequest(f"'{field}' must be a non-empty string.")
+    return payload
 
+
+def api_options(payload):
+    response = jsonify(payload)
+    response.headers["Allow"] = "POST, OPTIONS"
+    return response
+
+
+@app.route("/api/run", methods=["POST", "OPTIONS"], merge_slashes=False)
+def api_run():
+    if request.method == "OPTIONS":
+        return api_options(new_report())
+
+    payload = read_json_fields("query", "csv")
     report = compile_and_run(payload["query"], payload["csv"])
     if report["error"] is None:
         return jsonify(report)
     status = 500 if report["error"]["phase"] == "Runtime" else 422
     return jsonify(report), status
+
+
+@app.route("/api/dataset", methods=["POST", "OPTIONS"], merge_slashes=False)
+def api_dataset():
+    if request.method == "OPTIONS":
+        return api_options({"error": None})
+
+    payload = read_json_fields("csv")
+    try:
+        columns, raw_rows = read_csv(payload["csv"])
+        schema = infer_schema(columns, raw_rows)
+        rows = [
+            {name: cast_value(row[name], schema[name]["type"]) for name in columns}
+            for row in raw_rows[:PREVIEW_ROWS]
+        ]
+    except MiniSQLError as error:
+        return jsonify(error=error.to_dict()), 422
+    return jsonify(columns=columns, symbol_table=schema, rows=rows, row_count=len(raw_rows), error=None)
 
 
 @app.errorhandler(HTTPException)
