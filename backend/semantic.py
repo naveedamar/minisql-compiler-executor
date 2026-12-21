@@ -36,6 +36,24 @@ def cast_value(raw, dtype):
         return s.lower() == "true"
     return s
 
+def validate_headers(headers):
+    if not headers:
+        raise MiniSQLError("Input", "CSV file has no header row")
+
+    seen = {}
+    for header in headers:
+        key = header.lower()
+        if key in seen:
+            previous = seen[key]
+            if previous == header:
+                raise MiniSQLError("Input", f"Duplicate CSV header {header!r}. Rename one of the columns.")
+            raise MiniSQLError(
+                "Input",
+                f"Ambiguous CSV headers {previous!r} and {header!r}. Column names are case-insensitive.",
+            )
+        seen[key] = header
+
+
 def infer_schema(headers, rows):
     symbol_table = {}
     for col in headers:

@@ -1,4 +1,5 @@
 from .ast_nodes import BinaryOp, UnaryOp, Identifier, Literal, Star
+from .errors import MiniSQLError
 from .semantic import cast_value
 
 def eval_expr(node, row):
@@ -75,11 +76,32 @@ def expr_label(node):
         return f"({expr_label(node.left)} {node.op} {expr_label(node.right)})"
     return "expr"
 
-def build_plan(stmt):
+def projection_labels(stmt, headers):
+    labels = []
+    seen = {}
+    for item in stmt.columns:
+        names = headers if isinstance(item.expr, Star) else [item.alias or expr_label(item.expr)]
+        for name in names:
+            key = name.lower()
+            if key in seen:
+                previous = seen[key]
+                duplicate = repr(name) if previous == name else f"{previous!r} and {name!r}"
+                raise MiniSQLError(
+                    "Semantic",
+                    f"Duplicate output label {duplicate}. Use distinct AS aliases.",
+                    item.expr.line,
+                    item.expr.col,
+                )
+            seen[key] = name
+            labels.append(name)
+    return labels
+
+
+def build_plan(stmt, output_labels):
     steps = [f"Scan(table={stmt.table})"]
     if stmt.where is not None:
         steps.append(f"Filter({expr_label(stmt.where)})")
-    proj = ", ".join("*" if isinstance(c.expr, Star) else (c.alias or expr_label(c.expr)) for c in stmt.columns)
+    proj = "*" if isinstance(stmt.columns[0].expr, Star) else ", ".join(output_labels)
     steps.append(f"Project({proj})")
     if stmt.order_by:
         ob = ", ".join(f"{expr_label(o.expr)} {o.direction}" for o in stmt.order_by)
@@ -88,7 +110,10 @@ def build_plan(stmt):
         steps.append(f"Limit({stmt.limit})")
     return steps
 
-def execute(stmt, headers, raw_rows, symbol_table):
+def execute(stmt, headers, raw_rows, symbol_table, output_labels=None):
+    if output_labels is None:
+        output_labels = projection_labels(stmt, headers)
+
     typed_rows = []
     for raw in raw_rows:
         row = {}
@@ -96,7 +121,7 @@ def execute(stmt, headers, raw_rows, symbol_table):
             row[col] = cast_value(raw.get(col), symbol_table[col]["type"])
         typed_rows.append(row)
 
-    plan = build_plan(stmt)
+    plan = build_plan(stmt, output_labels)
 
     if isinstance(stmt.where, Literal) and stmt.where.data_type == "BOOL" and stmt.where.value is False:
         filtered = []
@@ -133,23 +158,14 @@ def execute(stmt, headers, raw_rows, symbol_table):
     if stmt.limit is not None:
         filtered = filtered[:stmt.limit]
 
-    out_headers = []
-    for item in stmt.columns:
-        if isinstance(item.expr, Star):
-            out_headers.extend(headers)
-        else:
-            out_headers.append(item.alias or expr_label(item.expr))
-
     out_rows = []
     for r in filtered:
-        out_row = {}
+        values = []
         for item in stmt.columns:
             if isinstance(item.expr, Star):
-                for h in headers:
-                    out_row[h] = r[h]
+                values.extend(r[h] for h in headers)
             else:
-                key = item.alias or expr_label(item.expr)
-                out_row[key] = eval_expr(item.expr, r)
-        out_rows.append(out_row)
+                values.append(eval_expr(item.expr, r))
+        out_rows.append(dict(zip(output_labels, values)))
 
-    return plan, out_headers, out_rows
+    return plan, output_labels, out_rows

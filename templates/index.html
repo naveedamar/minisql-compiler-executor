@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MiniSQL — Phase-Visualizing Compiler</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='minisql.css') }}">
+</head>
+<body>
+<header>
+  <h1>MiniSQL</h1>
+  <span>Phase-Visualizing Compiler &amp; Executor for CSV Data</span>
+</header>
+<main>
+  <div class="controls">
+    <div class="card">
+      <h2>SQL Query</h2>
+      <textarea id="query" rows="5">SELECT name, price, category FROM products WHERE price > 2 * 50 AND NOT (stock = 0) ORDER BY price DESC LIMIT 5;</textarea>
+      <div class="actions">
+        <button onclick="runQuery()">Run Query</button>
+        <button onclick="loadSample('EXPLAIN SELECT name, price FROM products WHERE price > 2 * 50 OR FALSE;')">EXPLAIN Sample</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>CSV Data</h2>
+      <textarea id="csv" rows="5">{{ sample_csv }}</textarea>
+      <div class="actions">
+        <input type="file" id="csvFile" accept=".csv" onchange="uploadCsv(event)">
+      </div>
+    </div>
+  </div>
+
+  <div id="error" class="error-box"></div>
+
+  <div class="grid">
+    <div class="card full">
+      <h2>Execution Result</h2>
+      <div id="result"></div>
+    </div>
+    <div class="card">
+      <h2>1. Tokens (Lexer)</h2>
+      <div id="tokens"></div>
+    </div>
+    <div class="card">
+      <h2>2. Abstract Syntax Tree (Parser)</h2>
+      <pre id="ast"></pre>
+    </div>
+    <div class="card">
+      <h2>3. Symbol Table (Semantic)</h2>
+      <div id="symbols"></div>
+    </div>
+    <div class="card">
+      <h2>4. Optimizations &amp; Execution Plan</h2>
+      <pre id="plan"></pre>
+    </div>
+  </div>
+</main>
+<script src="{{ url_for('static', filename='minisql.js') }}"></script>
+</body>
+</html>

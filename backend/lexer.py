@@ -66,20 +66,24 @@ def tokenize(source):
                 tokens.append(Token("IDENT", lexeme, lexeme, start_line, start_col))
             continue
 
-        if ch.isdigit() or (ch == "." and i + 1 < n and source[i + 1].isdigit()):
+        if ch.isdecimal() or (ch == "." and i + 1 < n and source[i + 1].isdecimal()):
             start = i
             has_dot = False
-            while i < n and (source[i].isdigit() or (source[i] == "." and not has_dot)):
+            while i < n and (source[i].isdecimal() or (source[i] == "." and not has_dot)):
                 if source[i] == ".":
                     has_dot = True
                 i += 1
                 col += 1
             lexeme = source[start:i]
-            value = float(lexeme) if has_dot else int(lexeme)
+            try:
+                value = float(lexeme) if has_dot else int(lexeme)
+            except ValueError as err:
+                raise MiniSQLError("Lexical", "Invalid numeric literal", start_line, start_col) from err
             tokens.append(Token("NUMBER", value, lexeme, start_line, start_col))
             continue
 
         if ch in ("'", '"'):
+            start = i
             quote = ch
             i += 1
             col += 1
@@ -107,7 +111,7 @@ def tokenize(source):
             if not closed:
                 raise MiniSQLError("Lexical", "Unterminated string literal", start_line, start_col)
             val = "".join(buf)
-            tokens.append(Token("STRING", val, f"{quote}{val}{quote}", start_line, start_col))
+            tokens.append(Token("STRING", val, source[start:i], start_line, start_col))
             continue
 
         two = source[i:i + 2]
