@@ -10,6 +10,9 @@ def infer_value_type(raw):
         return "NULL"
     if s.lower() in ("true", "false"):
         return "BOOL"
+    digits = s.lstrip("+-")
+    if len(digits) > 1 and digits.isdecimal() and int(digits[0]) == 0:
+        return "STRING"
     try:
         int(s)
         return "INT"
@@ -25,7 +28,8 @@ def infer_value_type(raw):
 def cast_value(raw, dtype):
     if raw is None:
         return None
-    s = str(raw).strip()
+    text = str(raw)
+    s = text.strip()
     if s == "" or s.upper() == "NULL":
         return None
     if dtype == "INT":
@@ -34,36 +38,21 @@ def cast_value(raw, dtype):
         return float(s)
     if dtype == "BOOL":
         return s.lower() == "true"
-    return s
-
-def validate_headers(headers):
-    if not headers:
-        raise MiniSQLError("Input", "CSV file has no header row")
-
-    seen = {}
-    for header in headers:
-        key = header.lower()
-        if key in seen:
-            previous = seen[key]
-            if previous == header:
-                raise MiniSQLError("Input", f"Duplicate CSV header {header!r}. Rename one of the columns.")
-            raise MiniSQLError(
-                "Input",
-                f"Ambiguous CSV headers {previous!r} and {header!r}. Column names are case-insensitive.",
-            )
-        seen[key] = header
-
+    return text
 
 def infer_schema(headers, rows):
     symbol_table = {}
     for col in headers:
         seen = set()
+        nullable = False
         for row in rows:
             t = infer_value_type(row.get(col))
-            if t != "NULL":
+            if t == "NULL":
+                nullable = True
+            else:
                 seen.add(t)
         if not seen:
-            col_type = "STRING"
+            col_type = "NULL"
         elif seen == {"INT"}:
             col_type = "INT"
         elif seen <= {"INT", "FLOAT"}:
@@ -75,6 +64,7 @@ def infer_schema(headers, rows):
         symbol_table[col] = {
             "name": col,
             "type": col_type,
+            "nullable": nullable,
         }
     return symbol_table
 
@@ -84,12 +74,13 @@ def is_numeric(t):
 class SemanticAnalyzer:
     def __init__(self, symbol_table):
         self.symbol_table = symbol_table
-        self.lookup = {k.lower(): k for k in symbol_table}
+        self.lookup = {k.casefold(): k for k in symbol_table}
 
     def resolve_column(self, name, line, col):
-        canonical = self.lookup.get(name.lower())
+        canonical = self.lookup.get(name.casefold())
         if canonical is None:
-            suggestions = difflib.get_close_matches(name, list(self.symbol_table.keys()), n=3, cutoff=0.5)
+            matches = difflib.get_close_matches(name.casefold(), self.lookup, n=3, cutoff=0.5)
+            suggestions = [self.lookup[match] for match in matches]
             raise MiniSQLError(
                 "Semantic",
                 f"Unknown column '{name}'",
@@ -139,7 +130,7 @@ class SemanticAnalyzer:
                     raise MiniSQLError("Semantic", f"NOT requires BOOL operand, got {t}", node.line, node.col)
                 return "BOOL"
             if node.op in ("+", "-"):
-                if not is_numeric(t):
+                if t != "NULL" and not is_numeric(t):
                     raise MiniSQLError("Semantic", f"Unary '{node.op}' requires numeric operand, got {t}", node.line, node.col)
                 return t
 
@@ -153,8 +144,10 @@ class SemanticAnalyzer:
                 return "BOOL"
 
             if node.op in ("+", "-", "*", "/", "%"):
-                if not (is_numeric(lt) and is_numeric(rt)):
+                if any(t != "NULL" and not is_numeric(t) for t in (lt, rt)):
                     raise MiniSQLError("Semantic", f"Arithmetic operator '{node.op}' requires numeric operands, got {lt} and {rt}", node.line, node.col)
+                if "NULL" in (lt, rt):
+                    return "NULL"
                 if node.op == "/" or "FLOAT" in (lt, rt):
                     return "FLOAT"
                 return "INT"
@@ -168,4 +161,4 @@ class SemanticAnalyzer:
                     return "BOOL"
                 raise MiniSQLError("Semantic", f"Type mismatch for '{node.op}': cannot compare {lt} with {rt}", node.line, node.col)
 
-        return "STRING"
+        raise TypeError(f"Unsupported expression: {type(node).__name__}")

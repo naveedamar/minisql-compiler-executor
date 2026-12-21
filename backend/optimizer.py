@@ -1,115 +1,69 @@
-import copy
-from .ast_nodes import BinaryOp, UnaryOp, Literal, Star
+from copy import deepcopy
+
+from .ast_nodes import BinaryOp, Literal, Star, UnaryOp
+from .errors import MiniSQLError
+from .expressions import eval_expr, expr_label
+
+
+LITERAL_TYPES = {type(None): "NULL", bool: "BOOL", int: "INT", float: "FLOAT", str: "STRING"}
+BOOLEAN_IDENTITIES = {"AND": True, "OR": False}
+
 
 class Optimizer:
     def __init__(self):
         self.log = []
 
     def optimize(self, stmt):
-        opt = copy.deepcopy(stmt)
+        optimized = deepcopy(stmt)
         self.log = []
+        if optimized.where is not None:
+            optimized.where = self.fold_expr(optimized.where)
 
-        for item in opt.columns:
-            if not isinstance(item.expr, Star):
+        rejects_all = isinstance(optimized.where, Literal) and optimized.where.value is not True
+        if not rejects_all:
+            for item in optimized.order_by:
                 item.expr = self.fold_expr(item.expr)
 
-        if opt.where is not None:
-            opt.where = self.fold_expr(opt.where)
+        if not rejects_all and optimized.limit != 0:
+            for item in optimized.columns:
+                if not isinstance(item.expr, Star):
+                    item.expr = self.fold_expr(item.expr)
 
-        for ob in opt.order_by:
-            ob.expr = self.fold_expr(ob.expr)
-
-        return opt, self.log
+        return optimized, self.log
 
     def fold_expr(self, node):
         if isinstance(node, UnaryOp):
-            operand = self.fold_expr(node.operand)
-            node.operand = operand
-            if isinstance(operand, Literal):
-                if node.op == "NOT" and operand.data_type == "BOOL":
-                    res = not operand.value
-                    self.log.append(f"Constant folded NOT {operand.value} -> {res}")
-                    return Literal(res, "BOOL", node.line, node.col)
-                if node.op == "-" and operand.data_type in ("INT", "FLOAT"):
-                    res = -operand.value
-                    self.log.append(f"Constant folded -{operand.value} -> {res}")
-                    return Literal(res, operand.data_type, node.line, node.col)
-                if node.op == "+" and operand.data_type in ("INT", "FLOAT"):
-                    return operand
-            return node
+            node.operand = self.fold_expr(node.operand)
+            if isinstance(node.operand, Literal):
+                return self.fold_constant(node)
 
         if isinstance(node, BinaryOp):
-            left = self.fold_expr(node.left)
-            right = self.fold_expr(node.right)
-            node.left = left
-            node.right = right
+            node.left = self.fold_expr(node.left)
+            identity = BOOLEAN_IDENTITIES.get(node.op)
+            if identity is not None and isinstance(node.left, Literal) and node.left.data_type == "BOOL":
+                if node.left.value is not identity:
+                    constant = "TRUE" if node.left.value else "FALSE"
+                    return self.record(f"Short-circuited {node.op} with {constant}", node, node.left)
+                node.right = self.fold_expr(node.right)
+                return self.record("Simplified", node, node.right)
 
-            if isinstance(left, Literal) and isinstance(right, Literal):
-                if node.op in ("+", "-", "*", "/", "%") and left.data_type in ("INT", "FLOAT") and right.data_type in ("INT", "FLOAT"):
-                    if node.op in ("/", "%") and right.value == 0:
-                        return node
-                    if node.op == "+":
-                        res = left.value + right.value
-                    elif node.op == "-":
-                        res = left.value - right.value
-                    elif node.op == "*":
-                        res = left.value * right.value
-                    elif node.op == "/":
-                        res = left.value / right.value
-                    elif node.op == "%":
-                        res = left.value % right.value
-                    dtype = "FLOAT" if isinstance(res, float) else "INT"
-                    self.log.append(f"Constant folded {left.value} {node.op} {right.value} -> {res}")
-                    return Literal(res, dtype, node.line, node.col)
-
-                if node.op in ("=", "!=", "<", "<=", ">", ">=") and left.data_type != "NULL" and right.data_type != "NULL":
-                    if node.op == "=":
-                        res = left.value == right.value
-                    elif node.op == "!=":
-                        res = left.value != right.value
-                    elif node.op == "<":
-                        res = left.value < right.value
-                    elif node.op == "<=":
-                        res = left.value <= right.value
-                    elif node.op == ">":
-                        res = left.value > right.value
-                    elif node.op == ">=":
-                        res = left.value >= right.value
-                    self.log.append(f"Constant folded {left.value} {node.op} {right.value} -> {res}")
-                    return Literal(res, "BOOL", node.line, node.col)
-
-            if node.op == "AND":
-                if isinstance(left, Literal) and left.data_type == "BOOL":
-                    if left.value is False:
-                        self.log.append("Simplified FALSE AND expr -> FALSE")
-                        return Literal(False, "BOOL", node.line, node.col)
-                    if left.value is True:
-                        self.log.append("Simplified TRUE AND expr -> expr")
-                        return right
-                if isinstance(right, Literal) and right.data_type == "BOOL":
-                    if right.value is False:
-                        self.log.append("Simplified expr AND FALSE -> FALSE")
-                        return Literal(False, "BOOL", node.line, node.col)
-                    if right.value is True:
-                        self.log.append("Simplified expr AND TRUE -> expr")
-                        return left
-
-            if node.op == "OR":
-                if isinstance(left, Literal) and left.data_type == "BOOL":
-                    if left.value is True:
-                        self.log.append("Simplified TRUE OR expr -> TRUE")
-                        return Literal(True, "BOOL", node.line, node.col)
-                    if left.value is False:
-                        self.log.append("Simplified FALSE OR expr -> expr")
-                        return right
-                if isinstance(right, Literal) and right.data_type == "BOOL":
-                    if right.value is True:
-                        self.log.append("Simplified expr OR TRUE -> TRUE")
-                        return Literal(True, "BOOL", node.line, node.col)
-                    if right.value is False:
-                        self.log.append("Simplified expr OR FALSE -> expr")
-                        return left
-
-            return node
+            node.right = self.fold_expr(node.right)
+            if isinstance(node.left, Literal) and isinstance(node.right, Literal):
+                return self.fold_constant(node)
+            if identity is not None and isinstance(node.right, Literal) and node.right.value is identity:
+                return self.record("Simplified", node, node.left)
 
         return node
+
+    def fold_constant(self, node):
+        try:
+            value = eval_expr(node, {})
+            replacement = Literal(value, LITERAL_TYPES[type(value)], node.line, node.col)
+            return self.record("Constant folded", node, replacement)
+        except (MiniSQLError, ValueError):
+            # Leave failing arithmetic and integers too large to display for runtime.
+            return node
+
+    def record(self, action, original, replacement):
+        self.log.append(f"{action} {expr_label(original)} -> {expr_label(replacement)}")
+        return replacement

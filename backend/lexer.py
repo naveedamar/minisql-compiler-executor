@@ -6,6 +6,8 @@ KEYWORDS = {
     "AND", "OR", "NOT", "ASC", "DESC", "AS", "EXPLAIN",
     "TRUE", "FALSE", "NULL",
 }
+DOUBLE_OPERATORS = {"<=", ">=", "!=", "<>"}
+SINGLE_TOKENS = set("=<>+-*/%(),;")
 
 @dataclass
 class Token:
@@ -34,19 +36,19 @@ def tokenize(source):
     while i < n:
         ch = source[i]
 
-        if ch in (" ", "\t", "\r"):
+        if ch in (" ", "\t"):
             i += 1
             col += 1
             continue
 
-        if ch == "\n":
-            i += 1
+        if ch in "\r\n":
+            i += 2 if source.startswith("\r\n", i) else 1
             line += 1
             col = 1
             continue
 
         if ch == "-" and i + 1 < n and source[i + 1] == "-":
-            while i < n and source[i] != "\n":
+            while i < n and source[i] not in "\r\n":
                 i += 1
                 col += 1
             continue
@@ -75,6 +77,16 @@ def tokenize(source):
                 i += 1
                 col += 1
             lexeme = source[start:i]
+            if i < n and source[i] == ".":
+                raise MiniSQLError("Lexical", "Numeric literal has more than one decimal point", line, col)
+            if i < n and (source[i].isalpha() or source[i] == "_"):
+                if source[i] in "eE" and i + 1 < n and (
+                    source[i + 1].isdecimal() or source[i + 1] in "+-"
+                ):
+                    message = "Scientific notation is not supported in SQL numeric literals"
+                else:
+                    message = "Expected a separator after numeric literal"
+                raise MiniSQLError("Lexical", message, line, col)
             try:
                 value = float(lexeme) if has_dot else int(lexeme)
             except ValueError as err:
@@ -101,13 +113,16 @@ def tokenize(source):
                     i += 1
                     col += 1
                     break
-                if c == "\n":
+                if c in "\r\n":
+                    end = i + (2 if source.startswith("\r\n", i) else 1)
+                    buf.append(source[i:end])
+                    i = end
                     line += 1
                     col = 1
-                else:
-                    col += 1
+                    continue
                 buf.append(c)
                 i += 1
+                col += 1
             if not closed:
                 raise MiniSQLError("Lexical", "Unterminated string literal", start_line, start_col)
             val = "".join(buf)
@@ -115,33 +130,21 @@ def tokenize(source):
             continue
 
         two = source[i:i + 2]
-        if two in ("<=", ">=", "!=", "<>"):
+        if two in DOUBLE_OPERATORS:
             tokens.append(Token(two, two, two, start_line, start_col))
             i += 2
             col += 2
             continue
 
-        single_map = {
-            "=": "=",
-            "<": "<",
-            ">": ">",
-            "+": "+",
-            "-": "-",
-            "*": "*",
-            "/": "/",
-            "%": "%",
-            "(": "(",
-            ")": ")",
-            ",": ",",
-            ";": ";",
-        }
-        if ch in single_map:
-            tokens.append(Token(single_map[ch], ch, ch, start_line, start_col))
+        if ch in SINGLE_TOKENS:
+            tokens.append(Token(ch, ch, ch, start_line, start_col))
             i += 1
             col += 1
             continue
 
-        raise MiniSQLError("Lexical", f"Illegal character '{ch}'", start_line, start_col)
+        if ch == "!":
+            raise MiniSQLError("Lexical", "Expected '=' after '!' to form '!='", start_line, start_col)
+        raise MiniSQLError("Lexical", f"Illegal character {ch!r}", start_line, start_col)
 
     tokens.append(Token("EOF", None, "", line, col))
     return tokens

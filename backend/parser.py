@@ -13,12 +13,6 @@ class Parser:
     def current(self):
         return self.tokens[self.pos]
 
-    def peek(self, offset=1):
-        idx = self.pos + offset
-        if idx < len(self.tokens):
-            return self.tokens[idx]
-        return self.tokens[-1]
-
     def match(self, *types):
         if self.current.type in types:
             tok = self.current
@@ -85,8 +79,9 @@ class Parser:
         )
 
     def parse_select_list(self):
-        if self.match("*"):
-            return [SelectItem(Star(self.tokens[self.pos - 1].line, self.tokens[self.pos - 1].col))]
+        star = self.match("*")
+        if star:
+            return [SelectItem(Star(star.line, star.col))]
 
         items = [self.parse_select_item()]
         while self.match(","):
@@ -108,13 +103,9 @@ class Parser:
         return items
 
     def parse_order_item(self):
-        expr = self.parse_arith_expr()
-        direction = "ASC"
-        if self.match("ASC"):
-            direction = "ASC"
-        elif self.match("DESC"):
-            direction = "DESC"
-        return OrderByItem(expr=expr, direction=direction)
+        expr = self.parse_or_expr()
+        direction = self.match("ASC", "DESC")
+        return OrderByItem(expr=expr, direction=direction.type if direction else "ASC")
 
     def parse_or_expr(self):
         node = self.parse_and_expr()

@@ -1,80 +1,10 @@
-from .ast_nodes import BinaryOp, UnaryOp, Identifier, Literal, Star
+from math import isnan
+
+from .ast_nodes import Literal, Star
 from .errors import MiniSQLError
+from .expressions import eval_expr, expr_label
 from .semantic import cast_value
 
-def eval_expr(node, row):
-    if isinstance(node, Literal):
-        return node.value
-
-    if isinstance(node, Identifier):
-        return row.get(node.name)
-
-    if isinstance(node, UnaryOp):
-        val = eval_expr(node.operand, row)
-        if node.op == "NOT":
-            return None if val is None else not val
-        if node.op == "-":
-            return None if val is None else -val
-        if node.op == "+":
-            return val
-
-    if isinstance(node, BinaryOp):
-        lv = eval_expr(node.left, row)
-        rv = eval_expr(node.right, row)
-
-        if node.op == "AND":
-            if lv is False or rv is False:
-                return False
-            if lv is None or rv is None:
-                return None
-            return bool(lv and rv)
-
-        if node.op == "OR":
-            if lv is True or rv is True:
-                return True
-            if lv is None or rv is None:
-                return None
-            return bool(lv or rv)
-
-        if lv is None or rv is None:
-            return None
-
-        if node.op == "+":
-            return lv + rv
-        if node.op == "-":
-            return lv - rv
-        if node.op == "*":
-            return lv * rv
-        if node.op == "/":
-            return None if rv == 0 else lv / rv
-        if node.op == "%":
-            return None if rv == 0 else lv % rv
-
-        if node.op == "=":
-            return lv == rv
-        if node.op == "!=":
-            return lv != rv
-        if node.op == "<":
-            return lv < rv
-        if node.op == "<=":
-            return lv <= rv
-        if node.op == ">":
-            return lv > rv
-        if node.op == ">=":
-            return lv >= rv
-
-    return None
-
-def expr_label(node):
-    if isinstance(node, Identifier):
-        return node.name
-    if isinstance(node, Literal):
-        return repr(node.value)
-    if isinstance(node, UnaryOp):
-        return f"{node.op} {expr_label(node.operand)}"
-    if isinstance(node, BinaryOp):
-        return f"({expr_label(node.left)} {node.op} {expr_label(node.right)})"
-    return "expr"
 
 def projection_labels(stmt, headers):
     labels = []
@@ -82,7 +12,7 @@ def projection_labels(stmt, headers):
     for item in stmt.columns:
         names = headers if isinstance(item.expr, Star) else [item.alias or expr_label(item.expr)]
         for name in names:
-            key = name.lower()
+            key = name.casefold()
             if key in seen:
                 previous = seen[key]
                 duplicate = repr(name) if previous == name else f"{previous!r} and {name!r}"
@@ -102,12 +32,12 @@ def build_plan(stmt, output_labels):
     if stmt.where is not None:
         steps.append(f"Filter({expr_label(stmt.where)})")
     proj = "*" if isinstance(stmt.columns[0].expr, Star) else ", ".join(output_labels)
-    steps.append(f"Project({proj})")
     if stmt.order_by:
         ob = ", ".join(f"{expr_label(o.expr)} {o.direction}" for o in stmt.order_by)
         steps.append(f"Sort({ob})")
     if stmt.limit is not None:
         steps.append(f"Limit({stmt.limit})")
+    steps.append(f"Project({proj})")
     return steps
 
 def execute(stmt, headers, raw_rows, symbol_table, output_labels=None):
@@ -123,10 +53,8 @@ def execute(stmt, headers, raw_rows, symbol_table, output_labels=None):
 
     plan = build_plan(stmt, output_labels)
 
-    if isinstance(stmt.where, Literal) and stmt.where.data_type == "BOOL" and stmt.where.value is False:
-        filtered = []
-    elif isinstance(stmt.where, Literal) and stmt.where.data_type == "BOOL" and stmt.where.value is True:
-        filtered = typed_rows
+    if isinstance(stmt.where, Literal):
+        filtered = typed_rows if stmt.where.value is True else []
     elif stmt.where is not None:
         filtered = [r for r in typed_rows if eval_expr(stmt.where, r) is True]
     else:
@@ -139,21 +67,13 @@ def execute(stmt, headers, raw_rows, symbol_table, output_labels=None):
             null_rows = []
             for row in filtered:
                 value = eval_expr(ob.expr, row)
-                if value is None:
+                if value is None or (isinstance(value, float) and isnan(value)):
                     null_rows.append(row)
                 else:
-                    non_null.append(row)
+                    non_null.append((value, row))
 
-            def sort_key(row, expr=ob.expr):
-                value = eval_expr(expr, row)
-                if isinstance(value, bool):
-                    return int(value)
-                if isinstance(value, (int, float)):
-                    return value
-                return str(value)
-
-            non_null.sort(key=sort_key, reverse=reverse)
-            filtered = non_null + null_rows
+            non_null.sort(key=lambda entry: entry[0], reverse=reverse)
+            filtered = [row for _, row in non_null] + null_rows
 
     if stmt.limit is not None:
         filtered = filtered[:stmt.limit]

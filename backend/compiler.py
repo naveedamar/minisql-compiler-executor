@@ -1,8 +1,9 @@
-import csv
-import io
+from copy import deepcopy
+
+from .csv_data import read_csv
 from .lexer import tokenize
 from .parser import Parser
-from .semantic import infer_schema, validate_headers, SemanticAnalyzer
+from .semantic import infer_schema, SemanticAnalyzer
 from .optimizer import Optimizer
 from .executor import execute, projection_labels
 from .errors import MiniSQLError
@@ -23,35 +24,32 @@ def new_report(query=None):
     }
 
 
-def compile_and_run(query, csv_text):
+def compile_and_run(query, csv_text, *, optimize=True):
     report = new_report(query)
     try:
-        reader = csv.DictReader(io.StringIO(csv_text.strip()))
-        headers = reader.fieldnames or []
-        validate_headers(headers)
-        raw_rows = list(reader)
+        headers, raw_rows = read_csv(csv_text)
 
         tokens = tokenize(query)
         report["tokens"] = [t.to_dict() for t in tokens]
 
         parser = Parser(tokens)
-        ast = parser.parse()
-        report["explain"] = ast.explain
-        report["ast"] = ast.to_dict()
+        parsed_ast = parser.parse()
+        report["explain"] = parsed_ast.explain
+        report["ast"] = parsed_ast.to_dict()
 
         symbol_table = infer_schema(headers, raw_rows)
         report["symbol_table"] = symbol_table
 
         analyzer = SemanticAnalyzer(symbol_table)
+        ast = deepcopy(parsed_ast)
         analyzer.analyze(ast)
         output_labels = projection_labels(ast, headers)
 
-        optimizer = Optimizer()
-        opt_ast, opt_log = optimizer.optimize(ast)
-        report["optimizations"] = opt_log
-        report["optimized_ast"] = opt_ast.to_dict()
+        if optimize and raw_rows:
+            ast, report["optimizations"] = Optimizer().optimize(ast)
+        report["optimized_ast"] = ast.to_dict()
 
-        plan, out_cols, out_rows = execute(opt_ast, headers, raw_rows, symbol_table, output_labels)
+        plan, out_cols, out_rows = execute(ast, headers, raw_rows, symbol_table, output_labels)
         report["plan"] = plan
         report["columns"] = out_cols
         report["rows"] = out_rows
