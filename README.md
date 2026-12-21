@@ -34,6 +34,15 @@ tokens, parsed and optimized ASTs, symbol table, optimization log, and results.
 The results table preserves SQL row order, and copying or exporting includes all
 result rows even when the table is paginated.
 
+The compiler pipeline distinguishes completed phases, the phase that failed,
+and phases that were not reached. **Guided mode** walks through the recorded
+artifacts. Select a token to highlight the SQL it came from. The AST panel
+switches between parsed and optimized trees or raw JSON and marks optimization
+changes. Use the zoom buttons, drag or scroll the canvas, and expand or collapse
+branches to inspect larger trees. The optimization panel links individual
+rewrites back to the tree. Execution cards show operator row counts recorded
+during the run.
+
 Upload or drop a UTF-8 CSV file, edit **CSV source**, or choose **Load sample**.
 The preview shows up to six typed rows and gives counts for the entire dataset.
 The browser sends the CSV only to this application's Flask API. Browser storage

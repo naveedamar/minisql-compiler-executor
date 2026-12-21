@@ -27,7 +27,10 @@ class Token:
         }
 
 def tokenize(source):
-    tokens = []
+    return list(iter_tokens(source))
+
+
+def iter_tokens(source):
     i = 0
     n = len(source)
     line = 1
@@ -63,9 +66,9 @@ def tokenize(source):
             lexeme = source[start:i]
             upper = lexeme.upper()
             if upper in KEYWORDS:
-                tokens.append(Token(upper, upper, lexeme, start_line, start_col))
+                yield Token(upper, upper, lexeme, start_line, start_col)
             else:
-                tokens.append(Token("IDENT", lexeme, lexeme, start_line, start_col))
+                yield Token("IDENT", lexeme, lexeme, start_line, start_col)
             continue
 
         if ch.isdecimal() or (ch == "." and i + 1 < n and source[i + 1].isdecimal()):
@@ -91,7 +94,7 @@ def tokenize(source):
                 value = float(lexeme) if has_dot else int(lexeme)
             except ValueError as err:
                 raise MiniSQLError("Lexical", "Invalid numeric literal", start_line, start_col) from err
-            tokens.append(Token("NUMBER", value, lexeme, start_line, start_col))
+            yield Token("NUMBER", value, lexeme, start_line, start_col)
             continue
 
         if ch in ("'", '"'):
@@ -126,18 +129,18 @@ def tokenize(source):
             if not closed:
                 raise MiniSQLError("Lexical", "Unterminated string literal", start_line, start_col)
             val = "".join(buf)
-            tokens.append(Token("STRING", val, source[start:i], start_line, start_col))
+            yield Token("STRING", val, source[start:i], start_line, start_col)
             continue
 
         two = source[i:i + 2]
         if two in DOUBLE_OPERATORS:
-            tokens.append(Token(two, two, two, start_line, start_col))
+            yield Token(two, two, two, start_line, start_col)
             i += 2
             col += 2
             continue
 
         if ch in SINGLE_TOKENS:
-            tokens.append(Token(ch, ch, ch, start_line, start_col))
+            yield Token(ch, ch, ch, start_line, start_col)
             i += 1
             col += 1
             continue
@@ -146,5 +149,4 @@ def tokenize(source):
             raise MiniSQLError("Lexical", "Expected '=' after '!' to form '!='", start_line, start_col)
         raise MiniSQLError("Lexical", f"Illegal character {ch!r}", start_line, start_col)
 
-    tokens.append(Token("EOF", None, "", line, col))
-    return tokens
+    yield Token("EOF", None, "", line, col)

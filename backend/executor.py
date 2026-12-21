@@ -27,65 +27,99 @@ def projection_labels(stmt, headers):
     return labels
 
 
-def build_plan(stmt, output_labels):
-    steps = [f"Scan(table={stmt.table})"]
+def describe_plan(stmt, output_labels):
+    steps = [("Scan", f"table={stmt.table}")]
     if stmt.where is not None:
-        steps.append(f"Filter({expr_label(stmt.where)})")
-    proj = "*" if isinstance(stmt.columns[0].expr, Star) else ", ".join(output_labels)
+        steps.append(("Filter", expr_label(stmt.where)))
     if stmt.order_by:
-        ob = ", ".join(f"{expr_label(o.expr)} {o.direction}" for o in stmt.order_by)
-        steps.append(f"Sort({ob})")
+        order = ", ".join(f"{expr_label(item.expr)} {item.direction}" for item in stmt.order_by)
+        steps.append(("Sort", order))
     if stmt.limit is not None:
-        steps.append(f"Limit({stmt.limit})")
-    steps.append(f"Project({proj})")
-    return steps
+        steps.append(("Limit", str(stmt.limit)))
+    projection = "*" if isinstance(stmt.columns[0].expr, Star) else ", ".join(output_labels)
+    steps.append(("Project", projection))
+    return [
+        {"operator": operator, "configuration": configuration, "label": f"{operator}({configuration})",
+         "status": "unavailable", "input_rows": None, "output_rows": None}
+        for operator, configuration in steps
+    ]
 
-def execute(stmt, headers, raw_rows, symbol_table, output_labels=None):
+
+def build_plan(stmt, output_labels):
+    return [step["label"] for step in describe_plan(stmt, output_labels)]
+
+
+def record_operator(step, rows, operation, *args):
+    step["input_rows"] = len(rows)
+    try:
+        output = operation(rows, *args)
+    except Exception:
+        step["status"] = "failed"
+        raise
+    step["output_rows"] = len(output)
+    step["status"] = "complete"
+    return output
+
+
+def execute(stmt, headers, raw_rows, symbol_table, output_labels=None, operators=None):
     if output_labels is None:
         output_labels = projection_labels(stmt, headers)
 
-    typed_rows = []
-    for raw in raw_rows:
-        row = {}
-        for col in headers:
-            row[col] = cast_value(raw.get(col), symbol_table[col]["type"])
-        typed_rows.append(row)
-
-    plan = build_plan(stmt, output_labels)
-
-    if isinstance(stmt.where, Literal):
-        filtered = typed_rows if stmt.where.value is True else []
-    elif stmt.where is not None:
-        filtered = [r for r in typed_rows if eval_expr(stmt.where, r) is True]
-    else:
-        filtered = typed_rows
-
+    steps = describe_plan(stmt, output_labels)
+    if operators is not None:
+        operators.extend(steps)
+    pending = iter(steps)
+    rows = record_operator(next(pending), raw_rows, scan_rows, headers, symbol_table)
+    if stmt.where is not None:
+        rows = record_operator(next(pending), rows, filter_rows, stmt.where)
     if stmt.order_by:
-        for ob in reversed(stmt.order_by):
-            reverse = ob.direction == "DESC"
-            non_null = []
-            null_rows = []
-            for row in filtered:
-                value = eval_expr(ob.expr, row)
-                if value is None or (isinstance(value, float) and isnan(value)):
-                    null_rows.append(row)
-                else:
-                    non_null.append((value, row))
-
-            non_null.sort(key=lambda entry: entry[0], reverse=reverse)
-            filtered = [row for _, row in non_null] + null_rows
-
+        rows = record_operator(next(pending), rows, sort_rows, stmt.order_by)
     if stmt.limit is not None:
-        filtered = filtered[:stmt.limit]
+        rows = record_operator(next(pending), rows, limit_rows, stmt.limit)
+    rows = record_operator(next(pending), rows, project_rows, stmt.columns, headers, output_labels)
+    return [step["label"] for step in steps], output_labels, rows
 
-    out_rows = []
-    for r in filtered:
-        values = []
-        for item in stmt.columns:
-            if isinstance(item.expr, Star):
-                values.extend(r[h] for h in headers)
+
+def scan_rows(raw_rows, headers, symbol_table):
+    return [
+        {column: cast_value(raw.get(column), symbol_table[column]["type"]) for column in headers}
+        for raw in raw_rows
+    ]
+
+
+def filter_rows(rows, expr):
+    if isinstance(expr, Literal):
+        return rows if expr.value is True else []
+    return [row for row in rows if eval_expr(expr, row) is True]
+
+
+def sort_rows(rows, order_by):
+    for item in reversed(order_by):
+        non_null = []
+        null_rows = []
+        for row in rows:
+            value = eval_expr(item.expr, row)
+            if value is None or (isinstance(value, float) and isnan(value)):
+                null_rows.append(row)
             else:
-                values.append(eval_expr(item.expr, r))
-        out_rows.append(dict(zip(output_labels, values)))
+                non_null.append((value, row))
+        non_null.sort(key=lambda entry: entry[0], reverse=item.direction == "DESC")
+        rows = [row for _, row in non_null] + null_rows
+    return rows
 
-    return plan, output_labels, out_rows
+
+def limit_rows(rows, limit):
+    return rows[:limit]
+
+
+def project_rows(rows, columns, headers, output_labels):
+    out_rows = []
+    for row in rows:
+        values = []
+        for item in columns:
+            if isinstance(item.expr, Star):
+                values.extend(row[header] for header in headers)
+            else:
+                values.append(eval_expr(item.expr, row))
+        out_rows.append(dict(zip(output_labels, values)))
+    return out_rows

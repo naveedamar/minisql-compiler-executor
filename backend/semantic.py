@@ -75,6 +75,8 @@ class SemanticAnalyzer:
     def __init__(self, symbol_table):
         self.symbol_table = symbol_table
         self.lookup = {k.casefold(): k for k in symbol_table}
+        self.bindings = []
+        self.wildcard_columns = []
 
     def resolve_column(self, name, line, col):
         canonical = self.lookup.get(name.casefold())
@@ -91,8 +93,11 @@ class SemanticAnalyzer:
         return canonical
 
     def analyze(self, stmt):
+        self.bindings.clear()
+        self.wildcard_columns.clear()
         for item in stmt.columns:
             if isinstance(item.expr, Star):
+                self.wildcard_columns.extend(self.symbol_table)
                 continue
             self.check_expr(item.expr)
 
@@ -117,6 +122,12 @@ class SemanticAnalyzer:
     def check_expr(self, node):
         if isinstance(node, Identifier):
             canonical = self.resolve_column(node.name, node.line, node.col)
+            self.bindings.append({
+                "identifier": node.name,
+                "column": canonical,
+                "line": node.line,
+                "col": node.col,
+            })
             node.name = canonical
             return self.symbol_table[canonical]["type"]
 

@@ -50,7 +50,7 @@
     return pairs.has(nearby) ? new Set([nearby, pairs.get(nearby)]) : new Set();
   }
 
-  function paint(source, tokens, brackets, diagnostic) {
+  function paint(source, tokens, brackets, diagnostic, selection) {
     const lineEnd = diagnostic === null ? null : source.indexOf("\n", diagnostic);
     let showsDiagnostic = false;
     const markup = tokens.map(token => {
@@ -70,9 +70,17 @@
           '<span class="diagnostic-range">' + escapeHtml(marked) + '</span>' +
           escapeHtml(token.value.slice(end)) + '</span>';
       }
-      return '<span class="' + classes.join(" ") + '">' + escapeHtml(token.value) + '</span>';
+      let content = escapeHtml(token.value);
+      if (selection && selection.start < token.start + token.value.length && selection.end > token.start) {
+        const start = Math.max(0, selection.start - token.start);
+        const end = Math.min(token.value.length, selection.end - token.start);
+        content = escapeHtml(token.value.slice(0, start)) + '<span class="source-range">' +
+          escapeHtml(token.value.slice(start, end)) + '</span>' + escapeHtml(token.value.slice(end));
+      }
+      return '<span class="' + classes.join(" ") + '">' + content + '</span>';
     }).join("");
-    return markup + (diagnostic !== null && !showsDiagnostic ? '<span class="diagnostic-range"> </span>' : " ");
+    if (diagnostic !== null && !showsDiagnostic) return markup + '<span class="diagnostic-range"> </span>';
+    return markup + (selection?.start === source.length ? '<span class="source-range"> </span>' : " ");
   }
 
   function indentation(source, start, end) {
@@ -94,11 +102,13 @@
     constructor(input, display, gutter, position) {
       Object.assign(this, { input, display, gutter, position });
       this.diagnostic = null;
+      this.sourceSelection = null;
       this.source = null;
       this.markup = null;
       this.gutterKey = null;
       input.addEventListener("input", () => {
         this.diagnostic = null;
+        this.sourceSelection = null;
         this.draw();
       });
       for (const event of ["click", "keyup", "select", "focus"]) {
@@ -155,7 +165,7 @@
         ).join("") + "</div>";
         this.gutterKey = key;
       }
-      const markup = paint(value, this.tokens, matchingBrackets(this.tokens, selectionStart), this.diagnostic);
+      const markup = paint(value, this.tokens, matchingBrackets(this.tokens, selectionStart), this.diagnostic, this.sourceSelection);
       if (this.markup !== markup) {
         this.display.innerHTML = '<span class="code-lines">' + markup + "</span>";
         this.markup = markup;
@@ -174,19 +184,28 @@
 
     showDiagnostic(line, column) {
       this.diagnostic = sourceOffset(this.input.value, line, column);
-      if (this.diagnostic !== null) {
-        const style = getComputedStyle(this.input);
-        const height = parseFloat(style.lineHeight) || 24;
-        const top = (line - 1) * height;
-        if (top < this.input.scrollTop || top + height > this.input.scrollTop + this.input.clientHeight) {
-          this.input.scrollTop = Math.max(0, top - height);
-        }
-        const left = (column - 1) * (parseFloat(style.fontSize) * 0.61 || 8);
-        if (left < this.input.scrollLeft || left + 16 > this.input.scrollLeft + this.input.clientWidth) {
-          this.input.scrollLeft = Math.max(0, left - 24);
-        }
-      }
+      if (this.diagnostic !== null) this.reveal(line, column);
       this.draw();
+    }
+
+    highlightSource(line, column, lexeme = "") {
+      const start = sourceOffset(this.input.value, line, column);
+      this.sourceSelection = start === null ? null : { start, end: start + lexeme.length };
+      if (start !== null) this.reveal(line, column);
+      this.draw();
+    }
+
+    reveal(line, column) {
+      const style = getComputedStyle(this.input);
+      const height = parseFloat(style.lineHeight) || 24;
+      const top = (line - 1) * height;
+      if (top < this.input.scrollTop || top + height > this.input.scrollTop + this.input.clientHeight) {
+        this.input.scrollTop = Math.max(0, top - height);
+      }
+      const left = (column - 1) * (parseFloat(style.fontSize) * 0.61 || 8);
+      if (left < this.input.scrollLeft || left + 16 > this.input.scrollLeft + this.input.clientWidth) {
+        this.input.scrollLeft = Math.max(0, left - 24);
+      }
     }
   }
 

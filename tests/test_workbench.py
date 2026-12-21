@@ -85,6 +85,13 @@ def test_workbench_interactions_with_flask_responses():
     invalid = "SELECT @ FROM products"
     wildcard = "SELECT * FROM supplied"
     no_rows = "SELECT * FROM supplied WHERE FALSE"
+    nested = "SELECT (price + stock) * (3 + 4) AS score FROM products WHERE price > 2 * 50 AND (stock > 0 OR FALSE) ORDER BY price DESC LIMIT 3"
+    syntax_error = "SELECT name FROM products WHERE"
+    semantic_error = "SELECT name, PRISE FROM products"
+    expression = "price"
+    for _ in range(7):
+        expression = f"({expression} + {expression})"
+    large_ast = f"SELECT {expression} AS total FROM products LIMIT 1"
     fixtures = []
 
     def record(path, **payload):
@@ -100,6 +107,7 @@ def test_workbench_interactions_with_flask_responses():
         (initial, sample), (selection, sample), ("EXPLAIN\n" + selection, sample),
         (invalid, sample), ("EXPLAIN\n" + invalid, sample), (wildcard, upload),
         (no_rows, upload), ("-- first\nEXPLAIN " + selection, sample),
+        (nested, sample), (syntax_error, sample), (semantic_error, sample), (large_ast, sample),
     ):
         record("/api/run", query=source, csv=data)
 
@@ -108,7 +116,8 @@ def test_workbench_interactions_with_flask_responses():
         "elements": page.elements, "body": page.body, "initial": initial,
         "sample": sample, "upload": upload, "edited": edited, "selection": selection,
         "invalid": invalid, "wildcard": wildcard, "noRows": no_rows,
-        "fixtures": fixtures, "scripts": scripts,
+        "nested": nested, "syntaxError": syntax_error, "semanticError": semantic_error,
+        "largeAst": large_ast, "fixtures": fixtures, "scripts": scripts,
     }
     test_file = Path(__file__).with_name("workbench_check.cjs")
     result = subprocess.run([node, str(test_file)], input=json.dumps(bundle), text=True, capture_output=True, timeout=8)

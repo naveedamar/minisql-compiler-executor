@@ -146,6 +146,10 @@ function tab(id) {
   assert.equal(byId("output-" + id).hidden, false);
 }
 
+function delegated(id, selector, dataset = {}) {
+  return byId(id).fire("click", { target: { dataset, closest: candidate => candidate === selector ? { dataset } : null } });
+}
+
 async function verify() {
   for (const script of bundle.scripts) vm.runInContext(script, sandbox);
   await tick();
@@ -253,6 +257,9 @@ async function verify() {
   click("run");
   await tick();
   assert.match(byId("query-error").textContent, /Lexical error · Line 1, column 8/);
+  assert.equal(byId("phase-lexical").dataset.state, "failed");
+  assert.equal(byId("phase-syntax").dataset.state, "unavailable");
+  assert.match(byId("output-tokens").innerHTML, /1 token/);
   assert.match(byId("code-display").innerHTML, /diagnostic-range">@/);
   assert.equal(byId("query").getAttribute("aria-invalid"), "true");
   click("explain");
@@ -344,6 +351,126 @@ async function verify() {
   await tick();
   assert.match(byId("result").innerHTML, /without matching rows/);
   assert.match(byId("result-count").textContent, /0 rows/);
+
+  await verifyVisualizations();
+}
+
+async function verifyVisualizations() {
+  click("reset-dataset");
+  change("query", bundle.nested);
+  click("run");
+  await tick();
+  for (const stage of ["input", "lexical", "syntax", "semantic", "optimization", "execution", "results"]) {
+    assert.equal(byId("phase-" + stage).dataset.state, "complete");
+  }
+  click("guided-toggle");
+  assert.equal(byId("guided-panel").hidden, false);
+  assert.equal(byId("guided-previous").disabled, true);
+  assert.equal(byId("phase-input").getAttribute("aria-current"), "step");
+  assert.equal(byId("input-artifact").textContent, bundle.nested);
+  click("guided-next");
+  assert.match(byId("guided-title").textContent, /2 \/ 7.*Lexical/);
+  assert.match(byId("output-tokens").innerHTML, /kind-keyword.*Lexeme|Lexeme.*kind-keyword/);
+  delegated("output-tokens", "[data-token-index]", { tokenIndex: "0" });
+  assert.match(byId("output-tokens").innerHTML, /token-excerpt.*source-range">SELECT/);
+  assert.match(byId("code-display").innerHTML, /source-range">SELECT/);
+  click("guided-previous");
+  assert.equal(byId("phase-input").getAttribute("aria-current"), "step");
+  click("phase-results");
+  assert.equal(byId("guided-next").disabled, true);
+  click("guided-toggle");
+  assert.equal(byId("guided-panel").hidden, true);
+
+  click("phase-syntax");
+  assert.match(byId("ast-surface").innerHTML, /<svg.*<path/);
+  assert.match(byId("ast-surface").innerHTML, /ast-statement.*ast-operator.*ast-identifier/);
+  assert.match(byId("ast-surface").innerHTML, /ast-changed/);
+  click("ast-zoom-in");
+  assert.match(byId("ast-summary").textContent, /125% zoom/);
+  click("ast-zoom-out");
+  assert.match(byId("ast-summary").textContent, /100% zoom/);
+  click("ast-branch");
+  assert.match(byId("ast-summary").textContent, /^1 of /);
+  assert.equal(byId("ast-branch").textContent, "Expand branch");
+  click("ast-branch");
+  delegated("ast-surface", "[data-node-index]", { nodeIndex: "1" });
+  assert.match(byId("ast-inspector").textContent, /SelectItem.*columns\.0/);
+  click("ast-reset");
+  assert.match(byId("ast-inspector").textContent, /SelectStmt/);
+  const viewport = byId("ast-viewport");
+  const left = viewport.scrollLeft;
+  viewport.fire("pointerdown", { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+  viewport.fire("pointermove", { pointerId: 1, clientX: 70, clientY: 60 });
+  viewport.fire("lostpointercapture");
+  assert.equal(viewport.scrollLeft, left + 30);
+  click("json-format");
+  assert.equal(byId("ast").hidden, false);
+  assert.match(byId("ast").textContent, /"BinaryOp"/);
+  click("tree-format");
+  assert.equal(byId("ast-visual").hidden, false);
+
+  click("phase-semantic");
+  assert.match(byId("output-symbols").innerHTML, /Resolved identifiers.*Resolved column/);
+  const symbolOrder = Object.keys(JSON.parse(fixtures.find(item => item.payload.query === bundle.nested).response).symbol_table);
+  delegated("output-symbols", "[data-symbol-index]", { symbolIndex: String(symbolOrder.indexOf("price")) });
+  assert.match(byId("output-symbols").innerHTML, /References to price/);
+  delegated("output-symbols", "[data-symbol-clear]");
+  assert.match(byId("output-symbols").innerHTML, /Resolved identifiers/);
+
+  click("phase-optimization");
+  assert.match(byId("output-optimizations").innerHTML, /Constant folding.*Before.*\(2 \* 50\).*After.*100/);
+  delegated("output-optimizations", "[data-rewrite-index]", { rewriteIndex: "0" });
+  assert.equal(byId("phase-syntax").getAttribute("aria-current"), "step");
+  assert.equal(byId("optimized-ast").getAttribute("aria-pressed"), "true");
+  click("original-ast");
+  assert.match(byId("ast-surface").innerHTML, /ast-changed/);
+  click("phase-execution");
+  assert.match(byId("output-plan").innerHTML, /Scan.*Rows in.*7.*Filter.*Sort.*Limit.*Project/);
+
+  change("query", bundle.syntaxError);
+  click("run");
+  await tick();
+  assert.equal(byId("phase-syntax").dataset.state, "failed");
+  assert.equal(byId("phase-lexical").dataset.state, "complete");
+  assert.match(byId("phase-diagnostic").textContent, /Syntax error/);
+  click("phase-lexical");
+  assert.match(byId("output-tokens").innerHTML, /WHERE/);
+
+  change("query", bundle.semanticError);
+  click("run");
+  await tick();
+  assert.equal(byId("phase-syntax").dataset.state, "complete");
+  assert.equal(byId("phase-semantic").dataset.state, "failed");
+  assert.match(byId("phase-diagnostic").textContent, /Did you mean price/);
+  assert.match(byId("output-symbols").innerHTML, /Resolved identifiers.*name/);
+  click("phase-syntax");
+  assert.match(byId("ast-surface").innerHTML, /PRISE/);
+  assert.equal(byId("optimized-ast").disabled, true);
+
+  change("query", bundle.largeAst);
+  click("run");
+  await tick();
+  click("phase-syntax");
+  const large = JSON.parse(fixtures.find(item => item.payload.query === bundle.largeAst).response);
+  const model = sandbox.window.MiniSQLTree;
+  const index = model.indexTree(large.ast);
+  assert.ok(index.size > 250);
+  const { nodes, width } = model.layoutTree(index, new Set());
+  assert.equal(nodes.length, index.size);
+  assert.ok(width > 10000);
+  for (const depth of new Set(nodes.map(node => node.depth))) {
+    const row = nodes.filter(node => node.depth === depth).sort((a, b) => a.x - b.x);
+    for (let i = 1; i < row.length; i++) assert.ok(row[i].x - row[i - 1].x >= 148);
+  }
+  assert.equal(byId("ast-expand").disabled, false);
+  click("ast-expand");
+  assert.match(byId("ast-summary").textContent, new RegExp("^" + index.size + " of " + index.size));
+  click("phase-lexical");
+  assert.match(byId("output-tokens").innerHTML, /1–80 of/);
+  delegated("output-tokens", "[data-token-page]", { tokenPage: "1" });
+  assert.match(byId("output-tokens").innerHTML, /81–160 of/);
+  delegated("output-tokens", "[data-token-page]", { tokenPage: "-1" });
+  assert.match(byId("output-tokens").innerHTML, /1–80 of/);
 }
 
 verify().catch(error => {

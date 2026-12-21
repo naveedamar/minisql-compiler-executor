@@ -2,6 +2,8 @@
   "use strict";
 
   const { Editor, escapeHtml, sqlTokens } = window.MiniSQLEditor;
+  const { AstTree, comparisonPaths } = window.MiniSQLTree;
+  const { phases, tokensView, symbolsView, optimizationView, planView } = window.MiniSQLViz;
   const byId = id => document.getElementById(id);
   const number = new Intl.NumberFormat();
   const sampleName = "sample_products.csv";
@@ -12,6 +14,7 @@
   const sampleCsv = csv.value;
   const sampleQuery = query.value;
   const editor = new Editor(query, byId("code-display"), byId("gutter"), byId("cursor-position"));
+  const tree = new AstTree(byId);
   const result = byId("result");
   const datasetPanel = byId("dataset-panel");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
@@ -36,6 +39,15 @@
   let activeTab = tabs.some(tab => tab.id === preferences.tab) ? preferences.tab : "tab-results";
   let datasetView = preferences.datasetView === "source" ? "source" : "preview";
   let astView = "parsed";
+  let astFormat = "tree";
+  let astReport;
+  let astChanges;
+  let guided = false;
+  let selectedToken = null;
+  let tokenStart = 0;
+  let selectedSymbol = null;
+  let submittedSource = null;
+  let prefixLines = 0;
   let datasetName = sampleName;
   let datasetEdited = false;
   let uploadVersion = 0;
@@ -113,17 +125,6 @@
         '<tr><th scope="row" class="row-number">' + number.format(start + index + 1) + "</th>" +
         columns.map(name => presentCell(row[name])).join("") + "</tr>"
       ).join("") + "</tbody></table>";
-  }
-
-  function technicalTable(columns, rows) {
-    return '<table><thead><tr>' + columns.map(name => '<th scope="col">' + escapeHtml(name) + '</th>').join("") +
-      '</tr></thead><tbody>' + rows.map(row => "<tr>" + row.map(value =>
-        '<td class="mono">' + escapeHtml(value) + '</td>').join("") + "</tr>").join("") + "</tbody></table>";
-  }
-
-  function list(items) {
-    return '<ol class="phase-list">' + items.map(item =>
-      '<li><code>' + escapeHtml(item) + '</code></li>').join("") + '</ol>';
   }
 
   async function requestJSON(url, payload, signal) {
@@ -234,52 +235,106 @@
   }
 
   function renderAst() {
-    const tree = astView === "optimized" ? report?.optimized_ast : report?.ast;
-    byId("ast").textContent = tree ? JSON.stringify(tree, null, 2) : "No AST available for this run.";
+    const ast = astView === "optimized" ? report?.optimized_ast : report?.ast;
+    const newRun = astReport !== report;
+    if (newRun) {
+      astReport = report;
+      astChanges = comparisonPaths(report?.bound_ast, report?.optimized_ast, report?.optimization_steps);
+    }
+    byId("ast").textContent = ast ? JSON.stringify(ast, null, 2) : "No AST available for this run.";
+    byId("ast").hidden = astFormat !== "json";
+    byId("ast-visual").hidden = astFormat !== "tree";
+    byId("tree-format").setAttribute("aria-pressed", String(astFormat === "tree"));
+    byId("json-format").setAttribute("aria-pressed", String(astFormat === "json"));
     byId("original-ast").setAttribute("aria-pressed", String(astView === "parsed"));
     byId("optimized-ast").setAttribute("aria-pressed", String(astView === "optimized"));
+    byId("optimized-ast").disabled = !report?.optimized_ast;
+    tree.set(ast, astChanges, newRun);
   }
 
   function renderPhase() {
-    const missing = "No data available for this phase.";
-    if (activeTab === "tab-tokens") {
-      const tokens = report?.tokens ?? [];
-      byId("output-tokens").innerHTML = tokens.length ? technicalTable(
-        ["Type", "Lexeme", "Value", "Line", "Column"],
-        tokens.map(token => [
-          token.type, JSON.stringify(token.lexeme),
-          token.type === "NUMBER" && typeof token.value === "string" ? token.value : JSON.stringify(token.value),
-          token.line, token.col
-        ])
-      ) : empty(missing);
+    if (activeTab === null) {
+      byId("input-label").textContent = report?.query ? "Submitted SQL" : "Current SQL draft";
+      byId("input-artifact").textContent = report?.query ?? query.value;
+    } else if (activeTab === "tab-tokens") {
+      byId("output-tokens").innerHTML = tokensView(report?.tokens ?? [], selectedToken, tokenStart, report?.query);
     } else if (activeTab === "tab-ast") {
       renderAst();
     } else if (activeTab === "tab-symbols") {
-      const symbols = Object.values(report?.symbol_table ?? {});
-      byId("output-symbols").innerHTML = symbols.length ? technicalTable(
-        ["Column", "Type", "Nullable"], symbols.map(symbol => [symbol.name, symbol.type, symbol.nullable ? "Yes" : "No"])
-      ) : empty(missing);
+      byId("output-symbols").innerHTML = symbolsView(report, selectedSymbol);
     } else if (activeTab === "tab-optimizations") {
-      const changes = report?.optimizations ?? [];
-      byId("output-optimizations").innerHTML = changes.length ? list(changes) :
-        empty(report?.optimized_ast ? "No optimizations applied." : missing);
+      byId("output-optimizations").innerHTML = optimizationView(report);
     } else if (activeTab === "tab-plan") {
-      const steps = report?.plan ?? [];
-      byId("output-plan").innerHTML = steps.length ? list(steps) : empty(missing);
+      byId("output-plan").innerHTML = planView(report?.operators ?? []);
     }
+  }
+
+  function renderPipeline() {
+    const index = phases.findIndex(([, tab]) => tab === activeTab);
+    const [selected, , title, description] = phases[index];
+    for (const [phase] of phases) {
+      const button = byId("phase-" + phase);
+      const state = report?.phases?.[phase] ?? "unavailable";
+      button.dataset.state = state;
+      if (phase === selected) button.setAttribute("aria-current", "step");
+      else button.removeAttribute("aria-current");
+      byId("state-" + phase).textContent = { complete: "Completed", failed: "Failed", unavailable: "Unavailable" }[state];
+    }
+    message("phase-diagnostic", report?.phases?.[selected] === "failed" ? byId("query-error").textContent ||
+      describeError(report.error) : "");
+    byId("guided-toggle").setAttribute("aria-pressed", String(guided));
+    byId("guided-panel").hidden = !guided;
+    byId("guided-title").textContent = (index + 1) + " / " + phases.length + " · " + title;
+    byId("guided-description").textContent = description;
+    byId("guided-previous").disabled = index === 0;
+    byId("guided-next").disabled = index === phases.length - 1;
   }
 
   function setTab(id, focus = false) {
     activeTab = id;
+    byId("output-input").hidden = id !== null;
     for (const tab of tabs) {
       const selected = tab.id === id;
       tab.setAttribute("aria-selected", String(selected));
-      tab.tabIndex = selected ? 0 : -1;
+      tab.tabIndex = selected || (id === null && tab.id === "tab-results") ? 0 : -1;
       byId(tab.getAttribute("aria-controls")).hidden = !selected;
       if (selected && focus) tab.focus();
     }
+    if (id !== "tab-tokens") editor.highlightSource(null, null);
     renderPhase();
+    renderPipeline();
     savePreferences();
+  }
+
+  function selectPhase(phase) {
+    setTab(phases.find(([id]) => id === phase)[1]);
+    const rail = byId("pipeline");
+    const viewport = rail.getBoundingClientRect();
+    const selected = byId("phase-" + phase).getBoundingClientRect();
+    if (selected.left < viewport.left) rail.scrollLeft += selected.left - viewport.left - 8;
+    if (selected.right > viewport.right) rail.scrollLeft += selected.right - viewport.right + 8;
+  }
+
+  function stepPhase(offset) {
+    const index = phases.findIndex(([, tab]) => tab === activeTab);
+    const next = phases[index + offset];
+    if (next) {
+      selectPhase(next[0]);
+      if (index + offset === 0 || index + offset === phases.length - 1) byId("phase-" + next[0]).focus();
+    }
+  }
+
+  function selectToken(index) {
+    const token = report?.tokens?.[index];
+    if (!token) return;
+    selectedToken = index;
+    if (query.value === submittedSource && token.line > prefixLines) {
+      editor.highlightSource(token.line - prefixLines, token.col, token.lexeme);
+    } else {
+      editor.highlightSource(null, null);
+    }
+    renderPhase();
+    byId("output-tokens").querySelector?.('[data-token-index="' + index + '"]')?.focus({ preventScroll: true });
   }
 
   function renderResults() {
@@ -318,11 +373,9 @@
     editor.showDiagnostic(null, null);
     query.removeAttribute("aria-invalid");
     message("query-error", "");
-    if (report?.error) {
-      report = null;
-      renderPhase();
-    }
     stale = Boolean(report);
+    renderPhase();
+    renderPipeline();
     byId("output-mode").textContent = stale ? "Previous run" : "";
     status("idle", stale ? "Inputs changed · run to refresh" : interrupted ? "Run canceled" : "Ready");
     renderResults();
@@ -333,13 +386,16 @@
     const source = query.value;
     const dataset = csv.value;
     if (!source.trim() || !dataset.trim()) {
-      report = { error: { phase: "Input", message: !source.trim() ? "Enter a SQL query." : "Add a CSV dataset before running." } };
+      report = {
+        query: source, phases: { input: "failed" },
+        error: { phase: "Input", message: !source.trim() ? "Enter a SQL query." : "Add a CSV dataset before running." }
+      };
       resultPage = 0;
       stale = false;
       byId("output-mode").textContent = "";
       message("query-error", describeError(report.error));
       if (!source.trim()) query.setAttribute("aria-invalid", "true");
-      setTab("tab-results");
+      selectPhase("input");
       renderResults();
       status("error", "Input required");
       (source.trim() ? byId("choose-csv") : query).focus();
@@ -351,6 +407,11 @@
     report = null;
     stale = false;
     resultPage = 0;
+    selectedToken = null;
+    tokenStart = 0;
+    selectedSymbol = null;
+    astView = "parsed";
+    editor.highlightSource(null, null);
     message("query-error", "");
     query.removeAttribute("aria-invalid");
     editor.showDiagnostic(null, null);
@@ -359,6 +420,7 @@
     running(true);
     renderResults();
     renderPhase();
+    renderPipeline();
     const started = performance.now();
     const firstToken = sqlTokens(source).find(token => !["plain", "comment"].includes(token.kind));
     const prefix = explain && firstToken?.value.toUpperCase() !== "EXPLAIN" ? "EXPLAIN\n" : "";
@@ -366,6 +428,8 @@
       const response = await requestJSON(document.body.dataset.runUrl, { query: prefix + source, csv: dataset }, task.signal);
       if (runRequest !== task) return;
       report = response;
+      submittedSource = source;
+      prefixLines = prefix ? 1 : 0;
     } catch {
       if (runRequest !== task || task.signal.aborted) return;
       report = { error: { phase: "Request", message: "Could not load the compiler response. Try again." } };
@@ -383,7 +447,8 @@
       }
       message("query-error", describeError(error));
       status("error", "Query failed", elapsed);
-      if (explain) setTab("tab-results");
+      const failed = phases.find(([id]) => report.phases?.[id] === "failed");
+      if (failed) selectPhase(failed[0]);
     } else {
       byId("output-mode").textContent = report.explain ? "EXPLAIN" : "SELECT";
       const stats = count(report.rows.length, "row") + " · " + count(report.tokens.length, "token") + " · " + elapsed;
@@ -392,6 +457,7 @@
     }
     renderResults();
     renderPhase();
+    renderPipeline();
   }
 
   function delimited(columns, rows, separator, lineEnding) {
@@ -575,6 +641,54 @@
     });
   });
 
+  for (const [phase] of phases) on("phase-" + phase, "click", () => selectPhase(phase));
+  on("guided-toggle", "click", () => {
+    guided = !guided;
+    if (guided) selectPhase("input");
+    else renderPipeline();
+  });
+  on("guided-previous", "click", () => stepPhase(-1));
+  on("guided-next", "click", () => stepPhase(1));
+  on("output-tokens", "click", event => {
+    const token = event.target.closest?.("[data-token-index]");
+    if (token) selectToken(Number(token.dataset.tokenIndex));
+    const page = event.target.closest?.("[data-token-page]");
+    if (page) {
+      const offset = Number(page.dataset.tokenPage);
+      tokenStart += offset * 80;
+      renderPhase();
+      const output = byId("output-tokens");
+      output.querySelector?.('[data-token-page="' + offset + '"]:not(:disabled)')?.focus({ preventScroll: true });
+    }
+  });
+  on("output-symbols", "click", event => {
+    const button = event.target.closest?.("[data-symbol-index]");
+    const clear = event.target.closest?.("[data-symbol-clear]");
+    if (!button && !clear) return;
+    const column = button ? Object.values(report.symbol_table)[Number(button.dataset.symbolIndex)].name : null;
+    selectedSymbol = selectedSymbol === column ? null : column;
+    renderPhase();
+    const output = byId("output-symbols");
+    const selector = button ? '[data-symbol-index="' + button.dataset.symbolIndex + '"]' : '[data-symbol-index]';
+    output.querySelector?.(selector)?.focus({ preventScroll: true });
+  });
+  on("output-optimizations", "click", event => {
+    const button = event.target.closest?.("[data-rewrite-index]");
+    if (!button) return;
+    const step = report?.optimization_steps?.[Number(button.dataset.rewriteIndex)];
+    if (step) {
+      astView = "optimized";
+      astFormat = "tree";
+      setTab("tab-ast");
+      if (!tree.hasPath(step.path)) {
+        astView = "parsed";
+        renderAst();
+      }
+      tree.show(step.path);
+    }
+  });
+  on("tree-format", "click", () => { astFormat = "tree"; renderAst(); tree.reveal(); });
+  on("json-format", "click", () => { astFormat = "json"; renderAst(); });
   on("original-ast", "click", () => { astView = "parsed"; renderAst(); });
   on("optimized-ast", "click", () => { astView = "optimized"; renderAst(); });
   on("copy-results", "click", () => {

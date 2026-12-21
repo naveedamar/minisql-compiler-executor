@@ -6,7 +6,10 @@
   <meta name="color-scheme" content="dark light">
   <title>MiniSQL — SQL Workbench</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='minisql.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='visualizations.css') }}">
   <script src="{{ url_for('static', filename='editor.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='ast-tree.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='compiler-viz.js') }}" defer></script>
   <script src="{{ url_for('static', filename='minisql.js') }}" defer></script>
 </head>
 <body data-run-url="{{ url_for('api_run') }}" data-dataset-url="{{ url_for('api_dataset') }}">
@@ -98,8 +101,30 @@ LIMIT 5;</textarea>
     <section class="panel compiler" id="compiler" aria-labelledby="compiler-title">
       <div class="panel-heading compiler-heading">
         <h2 id="compiler-title"><span class="heading-icon" aria-hidden="true">≡</span> Compiler Output</h2>
-        <span id="output-mode" class="muted"></span>
+        <div class="action-group">
+          <span id="output-mode" class="muted"></span>
+          <button type="button" id="guided-toggle" class="button" aria-pressed="false" aria-controls="guided-panel">Guided mode</button>
+        </div>
       </div>
+      <nav class="pipeline" id="pipeline" aria-label="Compiler pipeline">
+        <ol>
+          <li><button type="button" id="phase-input" data-phase="input" aria-controls="output-input"><span>SQL Input</span><small id="state-input"></small></button></li>
+          <li><button type="button" id="phase-lexical" data-phase="lexical" aria-controls="output-tokens"><span>Lexical Analysis</span><small id="state-lexical"></small></button></li>
+          <li><button type="button" id="phase-syntax" data-phase="syntax" aria-controls="output-ast"><span>Syntax Analysis</span><small id="state-syntax"></small></button></li>
+          <li><button type="button" id="phase-semantic" data-phase="semantic" aria-controls="output-symbols"><span>Semantic Analysis</span><small id="state-semantic"></small></button></li>
+          <li><button type="button" id="phase-optimization" data-phase="optimization" aria-controls="output-optimizations"><span>Optimization</span><small id="state-optimization"></small></button></li>
+          <li><button type="button" id="phase-execution" data-phase="execution" aria-controls="output-plan"><span>Execution</span><small id="state-execution"></small></button></li>
+          <li><button type="button" id="phase-results" data-phase="results" aria-controls="output-results" aria-current="step"><span>Results</span><small id="state-results"></small></button></li>
+        </ol>
+      </nav>
+      <div class="guided-panel" id="guided-panel" hidden>
+        <div><strong id="guided-title"></strong><p id="guided-description"></p></div>
+        <div class="action-group">
+          <button type="button" class="button" id="guided-previous">Previous phase</button>
+          <button type="button" class="button" id="guided-next">Next phase</button>
+        </div>
+      </div>
+      <p id="phase-diagnostic" class="inline-message error" hidden></p>
       <div class="output-tabs" role="tablist" aria-label="Compiler output">
         <button type="button" id="tab-results" role="tab" aria-controls="output-results" aria-selected="true">Query Results</button>
         <button type="button" id="tab-tokens" role="tab" aria-controls="output-tokens" aria-selected="false" tabindex="-1">Tokens</button>
@@ -107,6 +132,10 @@ LIMIT 5;</textarea>
         <button type="button" id="tab-symbols" role="tab" aria-controls="output-symbols" aria-selected="false" tabindex="-1">Symbol Table</button>
         <button type="button" id="tab-optimizations" role="tab" aria-controls="output-optimizations" aria-selected="false" tabindex="-1">Optimizations</button>
         <button type="button" id="tab-plan" role="tab" aria-controls="output-plan" aria-selected="false" tabindex="-1">Execution Plan</button>
+      </div>
+      <div id="output-input" class="tab-panel" role="region" aria-labelledby="phase-input" hidden>
+        <div class="results-toolbar"><span id="input-label">Current SQL draft</span></div>
+        <pre id="input-artifact" class="ast-code" tabindex="0" aria-label="SQL input"></pre>
       </div>
       <div id="output-results" class="tab-panel" role="tabpanel" aria-labelledby="tab-results" tabindex="0">
         <div class="results-toolbar">
@@ -127,13 +156,33 @@ LIMIT 5;</textarea>
       </div>
       <div id="output-tokens" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-tokens" tabindex="0" hidden></div>
       <div id="output-ast" class="tab-panel" role="tabpanel" aria-labelledby="tab-ast" tabindex="0" hidden>
-        <div class="results-toolbar">
+        <div class="results-toolbar ast-toolbar">
           <div class="segmented" role="group" aria-label="AST version">
             <button type="button" id="original-ast" aria-pressed="true">Parsed</button>
             <button type="button" id="optimized-ast" aria-pressed="false">Optimized</button>
           </div>
+          <div class="segmented" role="group" aria-label="AST format">
+            <button type="button" id="tree-format" aria-pressed="true">Tree</button>
+            <button type="button" id="json-format" aria-pressed="false">JSON</button>
+          </div>
         </div>
-        <pre id="ast" class="ast-code" tabindex="0" aria-label="Abstract syntax tree"></pre>
+        <div id="ast-visual">
+          <div class="results-toolbar ast-toolbar">
+            <span id="ast-summary" aria-live="polite"></span>
+            <div class="action-group">
+              <button type="button" class="button" id="ast-zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" class="button" id="ast-zoom-in" aria-label="Zoom in">+</button>
+              <button type="button" class="button" id="ast-branch">Collapse branch</button>
+              <button type="button" class="button" id="ast-expand">Expand all</button>
+              <button type="button" class="button" id="ast-reset">Reset view</button>
+            </div>
+          </div>
+          <div id="ast-inspector" class="ast-inspector" aria-live="polite"></div>
+          <div id="ast-viewport" class="ast-viewport" tabindex="0" role="region" aria-label="AST diagram. Scroll or drag the background to pan.">
+            <div id="ast-surface"></div>
+          </div>
+        </div>
+        <pre id="ast" class="ast-code" tabindex="0" aria-label="Abstract syntax tree JSON" hidden></pre>
       </div>
       <div id="output-symbols" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-symbols" tabindex="0" hidden></div>
       <div id="output-optimizations" class="tab-panel phase-content" role="tabpanel" aria-labelledby="tab-optimizations" tabindex="0" hidden></div>
