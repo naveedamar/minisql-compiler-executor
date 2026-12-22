@@ -1,0 +1,4 @@
+-r requirements.txt
+coverage>=7,<8
+playwright>=1.66,<2
+pytest>=8,<10

@@ -1,7 +1,8 @@
 from math import isfinite
+from os import environ
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import BadRequest, HTTPException, InternalServerError, UnsupportedMediaType
 
@@ -41,14 +42,38 @@ class MiniSQLApp(Flask):
 
 
 app = MiniSQLApp(__name__)
+app.config.update(DEBUG=False, MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+if "MINISQL_MAX_REQUEST_BYTES" in environ:
+    request_bytes = int(environ["MINISQL_MAX_REQUEST_BYTES"])
+    if request_bytes <= 0:
+        raise ValueError("MINISQL_MAX_REQUEST_BYTES must be a positive integer")
+    app.config["MAX_CONTENT_LENGTH"] = request_bytes
+
 SAMPLE_CSV = Path(__file__).parent / "sample_products.csv"
+SAMPLE_TEXT = SAMPLE_CSV.read_text(encoding="utf-8") if SAMPLE_CSV.exists() else ""
 PREVIEW_ROWS = 6
 
 
 @app.route("/")
 def index():
-    csv_text = SAMPLE_CSV.read_text(encoding="utf-8") if SAMPLE_CSV.exists() else ""
-    return render_template("index.html", sample_csv=csv_text)
+    return render_template("index.html", sample_csv=SAMPLE_TEXT)
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return send_from_directory(app.static_folder, "favicon.ico", mimetype="image/vnd.microsoft.icon")
+
+
+@app.after_request
+def security_headers(response):
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self'; font-src 'self'; connect-src 'self'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def read_json_fields(*fields):
@@ -63,6 +88,10 @@ def read_json_fields(*fields):
     for field in fields:
         if not isinstance(payload.get(field), str) or not payload[field].strip():
             raise BadRequest(f"'{field}' must be a non-empty string.")
+        try:
+            payload[field].encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise BadRequest(f"'{field}' must contain valid Unicode text.") from error
     return payload
 
 

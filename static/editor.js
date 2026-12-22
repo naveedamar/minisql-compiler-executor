@@ -183,7 +183,9 @@
     }
 
     showDiagnostic(line, column) {
-      this.diagnostic = sourceOffset(this.input.value, line, column);
+      const offset = sourceOffset(this.input.value, line, column);
+      if (offset === null && this.diagnostic === null) return;
+      this.diagnostic = offset;
       if (this.diagnostic !== null) this.reveal(line, column);
       this.draw();
     }

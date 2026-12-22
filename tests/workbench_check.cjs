@@ -235,7 +235,10 @@ async function verify() {
   assert.match(byId("output-tokens").innerHTML, /EXPLAIN.*Lexeme|Lexeme.*EXPLAIN/);
   press("tab-tokens", "ArrowRight");
   assert.equal(document.activeElement, byId("tab-ast"));
+  click("json-format");
+  assert.equal(byId("ast").hidden, false);
   assert.match(byId("ast").textContent, /SelectStmt/);
+  click("tree-format");
   click("optimized-ast");
   assert.equal(byId("optimized-ast").getAttribute("aria-pressed"), "true");
   click("original-ast");

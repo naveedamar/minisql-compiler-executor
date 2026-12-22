@@ -1,5 +1,7 @@
+import logging
 from copy import deepcopy
 
+from .ast_nodes import BinaryOp, UnaryOp
 from .csv_data import read_csv
 from .lexer import iter_tokens
 from .parser import Parser
@@ -9,6 +11,25 @@ from .executor import execute, projection_labels
 from .errors import MiniSQLError
 
 PHASES = ("input", "lexical", "syntax", "semantic", "optimization", "execution", "results")
+MAX_QUERY_CHARS = 16_384
+MAX_QUERY_TOKENS = 2_048
+MAX_EXPRESSION_DEPTH = 64
+logger = logging.getLogger(__name__)
+
+
+def validate_expression_depth(stmt):
+    roots = [item.expr for item in (*stmt.columns, *stmt.order_by)]
+    if stmt.where is not None:
+        roots.append(stmt.where)
+    pending = [(root, 1) for root in roots]
+    while pending:
+        node, depth = pending.pop()
+        if depth > MAX_EXPRESSION_DEPTH:
+            raise MiniSQLError("Syntax", "SQL expression is nested too deeply", node.line, node.col)
+        if isinstance(node, BinaryOp):
+            pending.extend(((node.left, depth + 1), (node.right, depth + 1)))
+        elif isinstance(node, UnaryOp):
+            pending.append((node.operand, depth + 1))
 
 
 def new_report(query=None):
@@ -42,15 +63,24 @@ def compile_and_run(query, csv_text, *, optimize=True):
         phases[phase] = "complete"
 
         phase = "lexical"
+        if len(query) > MAX_QUERY_CHARS:
+            raise MiniSQLError("Lexical", f"SQL exceeds {MAX_QUERY_CHARS:,} characters")
         tokens = []
         for token in iter_tokens(query):
+            if token.type != "EOF" and len(tokens) >= MAX_QUERY_TOKENS:
+                raise MiniSQLError("Lexical", f"SQL exceeds {MAX_QUERY_TOKENS:,} tokens", token.line, token.col)
             tokens.append(token)
             report["tokens"].append(token.to_dict())
         phases[phase] = "complete"
 
         phase = "syntax"
         parser = Parser(tokens)
-        parsed_ast = parser.parse()
+        try:
+            parsed_ast = parser.parse()
+        except RecursionError as error:
+            token = parser.current
+            raise MiniSQLError("Syntax", "SQL expression is nested too deeply", token.line, token.col) from error
+        validate_expression_depth(parsed_ast)
         report["explain"] = parsed_ast.explain
         report["ast"] = parsed_ast.to_dict()
         phases[phase] = "complete"
@@ -88,6 +118,7 @@ def compile_and_run(query, csv_text, *, optimize=True):
     except MiniSQLError as err:
         report["error"] = err.to_dict()
     except Exception:
+        logger.exception("Unexpected MiniSQL compiler failure during %s", phase)
         report["error"] = MiniSQLError("Runtime", "An unexpected error occurred.").to_dict()
 
     if report["error"]:

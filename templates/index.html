@@ -4,7 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Run SQL queries over CSV data and inspect the tokens, syntax tree, optimizations, and execution plan.">
+  <meta property="og:title" content="MiniSQL — SQL Workbench">
+  <meta property="og:description" content="A browser workbench for exploring how SQL queries over CSV data are compiled and executed.">
   <title>MiniSQL — SQL Workbench</title>
+  <link rel="icon" href="{{ url_for('favicon') }}" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="{{ url_for('static', filename='minisql.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='visualizations.css') }}">
   <script src="{{ url_for('static', filename='editor.js') }}" defer></script>
@@ -210,7 +214,7 @@ FROM dataset
 [LIMIT count]</pre>
       <p><code>FROM</code> names the active CSV. <code>SELECT *</code> returns all columns. Column names are case-insensitive.</p>
       <p>Use <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run. <strong>Explain</strong> runs the query and opens its plan. Use the other output tabs to inspect intermediate stages.</p>
-      <p><a href="https://github.com/naveedamar/minisql-compiler-executor#sql-grammar">Full SQL grammar and CSV rules ↗</a></p>
+      <p><a href="https://github.com/naveedamar/minisql-compiler-executor/blob/HEAD/docs/sql-grammar.md">Full SQL grammar and CSV rules ↗</a></p>
     </div>
   </dialog>
 </body>

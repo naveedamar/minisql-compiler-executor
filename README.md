@@ -1,157 +1,142 @@
 # MiniSQL
 
-A phase-visualizing compiler and executor for a SQL subset over CSV data.
+MiniSQL is a teaching compiler and browser workbench for a small, read-only
+subset of SQL over CSV data. A single query returns its results and the
+intermediate artifacts that explain how the compiler produced them.
 
-## Architecture
+## Features
 
-```
-SQL Query -> Lexer -> Tokens -> Parser (LL(1)) -> AST -> Semantic Analyzer -> Optimizer -> Executor -> Result
-```
+- Edit SQL with syntax highlighting, bracket matching, and source diagnostics.
+  Run with **Ctrl+Enter** or **Cmd+Enter**.
+- Load the sample dataset, upload or drop a UTF-8 CSV, or edit the CSV source.
+  The preview shows up to six rows and types inferred from the entire dataset.
+- Step through tokens, interactive syntax trees, the symbol table, optimization
+  rewrites, and execution operators. **Explain** runs the query and opens the plan.
+- Page through results, copy them, or export the complete result as CSV.
+- Use either color theme and resize the editor and dataset panels on desktop.
 
-## Setup & Run
+## Compiler architecture
 
-```bash
-pip install -r requirements.txt
-python app.py
-```
-
-Open `http://127.0.0.1:5000` in your browser.
-
-## Run Tests
-
-```bash
-pytest
-```
-
-The frontend syntax and interaction tests use Node.js when available and are
-skipped otherwise.
-
-## Workbench
-
-Run SQL with **Run Query** or **Ctrl+Enter** (**Cmd+Enter** on macOS). **Explain**
-runs the query and opens its execution plan. The other compiler tabs show the
-tokens, parsed and optimized ASTs, symbol table, optimization log, and results.
-The results table preserves SQL row order, and copying or exporting includes all
-result rows even when the table is paginated.
-
-The compiler pipeline distinguishes completed phases, the phase that failed,
-and phases that were not reached. **Guided mode** walks through the recorded
-artifacts. Select a token to highlight the SQL it came from. The AST panel
-switches between parsed and optimized trees or raw JSON and marks optimization
-changes. Use the zoom buttons, drag or scroll the canvas, and expand or collapse
-branches to inspect larger trees. The optimization panel links individual
-rewrites back to the tree. Execution cards show operator row counts recorded
-during the run.
-
-Upload or drop a UTF-8 CSV file, edit **CSV source**, or choose **Load sample**.
-The preview shows up to six typed rows and gives counts for the entire dataset.
-The browser sends the CSV only to this application's Flask API. Browser storage
-contains the theme, panel width, dataset view, and selected output tab.
-
-## Column names and API responses
-
-CSV headers must be unique under case-insensitive column lookup. Output labels
-must also be unique, including aliases that differ only in case. Use distinct
-`AS` aliases when selecting a column or expression more than once. Unaliased
-labels are set before optimization so folding does not rename result columns.
-
-`POST /api/run` expects an `application/json` object with non-empty string
-fields `query` and `csv`. Query responses use the compiler report format.
-The `error` field is `null` on success (200). Otherwise, it includes `phase`,
-`message`, `line`, `col`, and `suggestions`. Invalid request bodies return
-400, non-JSON media types return 415, SQL or CSV diagnostics return 422, and
-unexpected errors return 500. Reports encode non-finite numbers as JSON
-`null`. This affects serialization only and leaves expression evaluation
-unchanged.
-
-`POST /api/dataset` accepts a JSON object with a non-empty `csv` string. It uses
-the compiler's CSV validation and type inference to return `columns`,
-`symbol_table`, `row_count`, and up to six preview `rows` without executing SQL.
-
-## SQL grammar
-
-```ebnf
-query       = [ "EXPLAIN" ], select, [ ";" ], EOF ;
-select      = "SELECT", select-list, "FROM", IDENT,
-              [ where ], [ order ], [ limit ] ;
-select-list = "*" | select-item, { ",", select-item } ;
-select-item = expression, [ "AS", IDENT ] ;
-where       = "WHERE", expression ;
-order       = "ORDER", "BY", order-item, { ",", order-item } ;
-order-item  = expression, [ "ASC" | "DESC" ] ;
-limit       = "LIMIT", INTEGER ;
-
-expression  = and-expr, { "OR", and-expr } ;
-and-expr    = not-expr, { "AND", not-expr } ;
-not-expr    = "NOT", not-expr | comparison ;
-comparison  = sum, [ ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">="), sum ] ;
-sum         = product, { ("+" | "-"), product } ;
-product     = unary, { ("*" | "/" | "%"), unary } ;
-unary       = ("+" | "-"), unary | primary ;
-primary     = "(", expression, ")" | IDENT | INTEGER | DECIMAL | STRING |
-              "TRUE" | "FALSE" | "NULL" ;
+```mermaid
+flowchart LR
+    SQL["SQL text"] --> Lexer --> Parser
+    CSV["CSV records"] --> Schema["CSV validation and type inference"]
+    Parser -->|"Parsed AST"| Semantic["Semantic analysis"]
+    Schema --> Semantic
+    Semantic -->|"Bound AST"| Optimizer
+    Optimizer -->|"Optimized AST"| Executor
+    Schema -->|"Typed schema and input rows"| Executor
+    Executor --> Results["Rows and operator trace"]
 ```
 
-The recursive-descent parser uses one token of lookahead. An expression cannot
-start with `*`, so one token distinguishes the two select-list alternatives.
-`WHERE`, `ORDER`, and `LIMIT` distinguish optional clauses. Each repeated
-expression group consumes its operator before parsing the next operand.
-Binary arithmetic and Boolean chains associate left. Prefix operators nest to
-the right, and a comparison contains at most one comparison operator.
+Python implements the compiler, Flask and Jinja serve the page and JSON API,
+and plain JavaScript and CSS implement the workbench. Tests use pytest, Node.js
+and Playwright with Chromium. [Compiler architecture](docs/architecture.md)
 
-Keywords are case-insensitive. Identifiers start with a letter or underscore
-and continue with letters, numbers, or underscores. Numbers use decimal digits
-and an optional decimal point, such as `.5` or `2.`. Scientific notation is
-available in CSV type inference only. A sign in SQL is a unary operator, so
-`LIMIT` accepts an unsigned integer literal. Single and double quotes delimit
-strings. Double the matching quote to include it in the value. `--` starts a
-comment through the end of the line. SQL positions count lines and columns from
-one, with LF, CRLF, and CR each ending one line.
+## Install and run
 
-## Query behavior
+Clone the repository or download its source, then open a terminal in the
+project directory. Use Python 3.12–3.14.
 
-- **Dataset binding.** Every request supplies one CSV dataset. The identifier
-  after `FROM` names that dataset in the query and plan. It never opens a file
-  or selects another dataset.
-- **Names.** Columns bind to CSV headers case-insensitively, including Unicode
-  case equivalents. Projection aliases label results. `WHERE` and `ORDER BY`
-  resolve names against input headers, and a number in `ORDER BY` is a constant
-  expression. Headers that are reserved words or contain spaces can appear in
-  `SELECT *`. Quoted identifiers are unsupported.
-- **Types and NULL.** Arithmetic accepts numeric or NULL operands.
-  Comparisons allow matching types, mixed numeric types, or NULL. Arithmetic
-  and comparisons with a NULL operand yield NULL. Division uses true division,
-  remainder follows Python's sign convention, and division or remainder by
-  zero yields NULL. `AND`, `OR`, and `NOT` use three-valued logic. A left
-  `FALSE` short-circuits `AND`, and a left `TRUE` short-circuits `OR`.
-  Semantic analysis still validates both operands. `WHERE` keeps only TRUE.
-- **Execution.** The plan shows scan, optional filter, optional stable sort,
-  optional limit, and projection in execution order. Sort keys use the same
-  grammar as other expressions. Ties preserve the order established by later
-  sort keys, then CSV order. NULL and NaN sort last in either direction, while
-  infinities sort numerically. `LIMIT 0` yields no projected rows after filtering
-  and sorting. `EXPLAIN` returns the plan and runs the query.
-- **Optimization.** The parsed AST stays separate from name binding and
-  rewrites. Constant folding uses the runtime evaluator, and Boolean rewrites
-  preserve left-to-right evaluation and runtime errors. The Python entry point
-  `compile_and_run(query, csv_text, optimize=False)` runs the bound tree directly
-  for comparison.
+**Windows (PowerShell)**
 
-## CSV format and inference
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
 
-- Supply comma-delimited text with a header row. An initial UTF-8 BOM is
-  accepted. Double quotes support commas, escaped quotes, and multiline cells.
-  Completely blank lines outside quoted cells are ignored. Every data record
-  must have the header's field count. Use an explicit empty field for a missing
-  value. Invalid quote syntax and short or long records report their starting
-  CSV line.
-- Header names have surrounding whitespace removed and must be nonempty and
-  unique under the same case-insensitive comparison used for column lookup.
-  Text cells retain their original whitespace. For type inference and
-  conversion, surrounding whitespace is ignored. Blank, whitespace-only,
-  and case-insensitive `NULL` cells become NULL, including quoted cells.
-- Inference uses the whole column. Non-null integer cells infer INT, numeric
-  mixes infer FLOAT, exclusively `true`/`false` cells infer BOOL, and other mixes
-  infer STRING. Integer-like values with leading zeros, such as `001`, are
-  treated as text to preserve identifiers. Header-only and all-null columns
-  infer NULL. The symbol table reports `nullable` when a NULL cell was observed.
+**Linux and macOS**
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python app.py
+```
+
+Open <http://127.0.0.1:5000> to load the workbench. The built-in sample should
+run automatically. The local Flask server starts with debug mode disabled.
+[Production WSGI setup](docs/architecture.md#production-readiness)
+
+## Supported SQL
+
+`[EXPLAIN] SELECT … FROM dataset [WHERE …] [ORDER BY …] [LIMIT …]` supports
+wildcard or expression projections, `AS` aliases, arithmetic, comparisons,
+Boolean operators, and NULL literals. The name after `FROM` labels the active
+CSV supplied with the request.
+
+```sql
+SELECT name, price * stock AS inventory_value
+FROM products
+WHERE stock > 0
+ORDER BY price * stock DESC, name ASC
+LIMIT 5;
+```
+
+```sql
+EXPLAIN SELECT name, NOT (stock = 0) AS in_stock
+FROM products
+WHERE category = 'Electronics';
+```
+
+[SQL grammar, execution semantics, and CSV rules](docs/sql-grammar.md)
+
+## Screenshots
+
+Both images were captured from the running workbench using the bundled dataset.
+
+![Dark theme showing the SQL editor, CSV preview, compiler pipeline, and query results](docs/images/workbench-dark.png)
+
+![Light theme showing the optimized syntax tree and selected expression](docs/images/compiler-light.png)
+
+## Testing
+
+Install Node.js 22 for the JavaScript checks. Activate your virtual environment,
+or use its Python executable in the commands below.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m coverage run --branch --source=app,backend -m pytest -ra
+python -m coverage report -m
+```
+
+On Linux use `python -m playwright install --with-deps chromium` if browser
+system libraries are missing. [Local checks and screenshot capture](CONTRIBUTING.md)
+
+## Repository structure
+
+| Path | Purpose |
+| --- | --- |
+| `app.py` | Flask entry point, HTML and JSON routes |
+| `backend/` | CSV ingestion, compiler phases, and execution |
+| `templates/`, `static/` | Workbench markup, styles, scripts, and favicon |
+| `sample_products.csv` | Dataset loaded on startup |
+| `tests/` | Compiler, API, JavaScript, and browser tests |
+| `docs/` | Architecture, SQL and API reference, and screenshots |
+| `.github/workflows/ci.yml` | Test and syntax checks for pushes and pull requests |
+
+## Known limitations
+
+- Each request works with one in-memory CSV. The grammar has no writes, joins,
+  aggregates, grouping, subqueries, or quoted identifiers.
+- Statements and datasets have size and complexity caps. Result amplification
+  has a separate budget. [API limits](docs/api.md#request-and-resource-limits)
+- Inferred types apply to whole columns. Non-finite numbers serialize as JSON
+  `null`. CSV exports preserve text as entered, including cells that
+  spreadsheet software may interpret as formulas.
+- The application has no accounts or persistent datasets. Hosting and
+  host-level traffic controls are part of Phase 6.
+
+## Roadmap
+
+Phases 1–4 delivered reliability fixes, compiler correctness and optimization,
+the interactive workbench, and compiler visualizations. Phase 5 covers test
+expansion, documentation, safeguards, CI, and production preparation.
+Phase 6 covers deployment and live verification. [Changelog](CHANGELOG.md)
+
+## Team and license
+
+Naveed Amar Guriro is the repository owner and recorded project author.
+See Git history for contributor attribution. The repository currently carries
+no license file.

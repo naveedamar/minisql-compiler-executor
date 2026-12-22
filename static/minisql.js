@@ -1,13 +1,14 @@
 (() => {
   "use strict";
 
-  const { Editor, escapeHtml, sqlTokens } = window.MiniSQLEditor;
+  const { Editor, escapeHtml } = window.MiniSQLEditor;
   const { AstTree, comparisonPaths } = window.MiniSQLTree;
   const { phases, tokensView, symbolsView, optimizationView, planView } = window.MiniSQLViz;
   const byId = id => document.getElementById(id);
   const number = new Intl.NumberFormat();
   const sampleName = "sample_products.csv";
   const resultPageSize = 25;
+  const maxCsvFileBytes = 1024 * 1024;
   const preferenceKey = "minisql-workbench-v1";
   const query = byId("query");
   const csv = byId("csv");
@@ -42,6 +43,7 @@
   let astFormat = "tree";
   let astReport;
   let astChanges;
+  let renderedAst;
   let guided = false;
   let selectedToken = null;
   let tokenStart = 0;
@@ -225,6 +227,10 @@
       message("dataset-error", "Choose a file with a .csv extension.");
       return;
     }
+    if (file.size > maxCsvFileBytes) {
+      message("dataset-error", "Choose a CSV file no larger than 1 MiB.");
+      return;
+    }
     try {
       const bytes = await file.arrayBuffer();
       const value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -241,7 +247,6 @@
       astReport = report;
       astChanges = comparisonPaths(report?.bound_ast, report?.optimized_ast, report?.optimization_steps);
     }
-    byId("ast").textContent = ast ? JSON.stringify(ast, null, 2) : "No AST available for this run.";
     byId("ast").hidden = astFormat !== "json";
     byId("ast-visual").hidden = astFormat !== "tree";
     byId("tree-format").setAttribute("aria-pressed", String(astFormat === "tree"));
@@ -249,7 +254,12 @@
     byId("original-ast").setAttribute("aria-pressed", String(astView === "parsed"));
     byId("optimized-ast").setAttribute("aria-pressed", String(astView === "optimized"));
     byId("optimized-ast").disabled = !report?.optimized_ast;
-    tree.set(ast, astChanges, newRun);
+    if (astFormat === "json" && renderedAst !== (ast ?? null)) {
+      byId("ast").textContent = ast ? JSON.stringify(ast, null, 2) : "No AST available for this run.";
+      renderedAst = ast ?? null;
+    } else if (astFormat === "tree") {
+      tree.set(ast, astChanges, tree.changed !== astChanges);
+    }
   }
 
   function renderPhase() {
@@ -373,8 +383,9 @@
     editor.showDiagnostic(null, null);
     query.removeAttribute("aria-invalid");
     message("query-error", "");
+    if (activeTab === null && !report?.query) renderPhase();
+    if (stale && !interrupted) return;
     stale = Boolean(report);
-    renderPhase();
     renderPipeline();
     byId("output-mode").textContent = stale ? "Previous run" : "";
     status("idle", stale ? "Inputs changed · run to refresh" : interrupted ? "Run canceled" : "Ready");
@@ -422,7 +433,7 @@
     renderPhase();
     renderPipeline();
     const started = performance.now();
-    const firstToken = sqlTokens(source).find(token => !["plain", "comment"].includes(token.kind));
+    const firstToken = explain && editor.tokens.find(token => !["plain", "comment"].includes(token.kind));
     const prefix = explain && firstToken?.value.toUpperCase() !== "EXPLAIN" ? "EXPLAIN\n" : "";
     try {
       const response = await requestJSON(document.body.dataset.runUrl, { query: prefix + source, csv: dataset }, task.signal);

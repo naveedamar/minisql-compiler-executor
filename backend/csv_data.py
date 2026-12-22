@@ -9,9 +9,14 @@ from .errors import MiniSQLError
 # Check those records against the same comma/doubled-quote dialect explicitly.
 _FIELD = r'(?:"(?:[^"]|"")*"|[^",\r\n]*)'
 _RECORD = re.compile(rf"{_FIELD}(?:,{_FIELD})*(?:\r\n|\r|\n)?")
+MAX_CSV_CHARS = 1024 * 1024
+MAX_CSV_ROWS = 10_000
+MAX_CSV_COLUMNS = 128
 
 
 def read_csv(csv_text):
+    if len(csv_text) > MAX_CSV_CHARS:
+        raise MiniSQLError("Input", f"CSV exceeds {MAX_CSV_CHARS:,} characters")
     text = csv_text.removeprefix("\ufeff")
     stream = io.StringIO(text, newline="")
     reader = csv.reader(stream, strict=True)
@@ -30,6 +35,8 @@ def read_csv(csv_text):
         if not fields:
             continue
 
+        if len(fields) > MAX_CSV_COLUMNS:
+            raise MiniSQLError("Input", f"CSV exceeds {MAX_CSV_COLUMNS} columns", start_line, 1)
         record = text[start:stream.tell()]
         if '"' in record and not _RECORD.fullmatch(record):
             raise MiniSQLError("Input", "Unexpected quote in an unquoted CSV field", start_line, 1)
@@ -38,6 +45,8 @@ def read_csv(csv_text):
             headers = [field.strip() for field in fields]
             validate_headers(headers, start_line)
         else:
+            if len(rows) >= MAX_CSV_ROWS:
+                raise MiniSQLError("Input", f"CSV exceeds {MAX_CSV_ROWS:,} data rows", start_line, 1)
             if len(fields) != len(headers):
                 raise MiniSQLError(
                     "Input",

@@ -17,6 +17,8 @@ BINARY_OPERATIONS = {
     ">": operator.gt,
     ">=": operator.ge,
 }
+# Keep intermediate integers within the standard JSON decimal conversion limit.
+MAX_INTEGER_BITS = 14_000
 
 
 def eval_expr(node, row):
@@ -54,7 +56,10 @@ def eval_binary(node, row):
     if left is None or right is None or (node.op in ("/", "%") and right == 0):
         return None
     try:
-        return BINARY_OPERATIONS[node.op](left, right)
+        result = BINARY_OPERATIONS[node.op](left, right)
+        if type(result) is int and result.bit_length() > MAX_INTEGER_BITS:
+            raise OverflowError
+        return result
     except ArithmeticError as err:
         raise MiniSQLError(
             "Runtime", f"Numeric result is out of range for '{node.op}'", node.line, node.col
