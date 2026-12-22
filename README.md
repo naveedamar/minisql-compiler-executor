@@ -4,6 +4,14 @@ MiniSQL is a teaching compiler and browser workbench for a small, read-only
 subset of SQL over CSV data. A single query returns its results and the
 intermediate artifacts that explain how the compiler produced them.
 
+**[Live Demo](https://minisql-tau.vercel.app/)**
+
+[![MiniSQL CI](https://github.com/naveedamar/minisql-compiler-executor/actions/workflows/ci.yml/badge.svg)](https://github.com/naveedamar/minisql-compiler-executor/actions/workflows/ci.yml)
+[![Release v1.0.0](https://img.shields.io/badge/release-v1.0.0-blue)](docs/release-notes-v1.0.0.md)
+[![Python 3.12–3.14](https://img.shields.io/badge/Python-3.12%E2%80%933.14-3776AB?logo=python&logoColor=white)](https://devguide.python.org/versions/)
+[![Flask 3.x](https://img.shields.io/badge/Flask-3.x-3BABC3?logo=flask&logoColor=white)](https://flask.palletsprojects.com/en/stable/)
+[![Deployed on Vercel](https://img.shields.io/badge/Vercel-deployed-000000?logo=vercel&logoColor=white)](https://minisql-tau.vercel.app/)
+
 ## Features
 
 - Edit SQL with syntax highlighting, bracket matching, and source diagnostics.
@@ -36,12 +44,12 @@ and Playwright with Chromium. [Compiler architecture](docs/architecture.md)
 ## Install and run
 
 Clone the repository or download its source, then open a terminal in the
-project directory. Use Python 3.12–3.14.
+project directory. The examples use Python 3.13. You can also use 3.12 or 3.14.
 
 **Windows (PowerShell)**
 
 ```powershell
-py -3 -m venv .venv
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe app.py
 ```
@@ -49,7 +57,7 @@ py -3 -m venv .venv
 **Linux and macOS**
 
 ```sh
-python3 -m venv .venv
+python3.13 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python app.py
 ```
@@ -59,8 +67,10 @@ run automatically. The local Flask server starts with debug mode disabled.
 
 ## Deploy to Vercel Hobby
 
-1. Push the release changes to your own GitHub repository and sign in to
-   Vercel in your Hobby workspace.
+MiniSQL v1.0.0 is live on Vercel Hobby. [Changelog](CHANGELOG.md)
+
+1. Push the source to your GitHub repository and sign in to Vercel in your
+   Hobby workspace.
 2. Choose **Add New → Project** and import the repository. Set **Root
    Directory** to the repository root and confirm **Flask** as the framework
    preset. Leave build, install, and output overrides at their defaults.
@@ -148,17 +158,3 @@ system libraries are missing. [Local checks and screenshot capture](CONTRIBUTING
   spreadsheet software may interpret as formulas.
 - The application has no accounts or persistent datasets. Browser storage is
   optional and holds workbench preferences only.
-
-## Roadmap
-
-Phases 1–4 delivered reliability fixes, compiler correctness and optimization,
-the interactive workbench, and compiler visualizations. Phase 5 covers test
-expansion, documentation, safeguards, CI, and production preparation.
-Phase 6 prepares the v1.0.0 release for Vercel Hobby. The repository owner
-handles deployment and live verification. [Changelog](CHANGELOG.md), [v1.0.0 release notes](docs/release-notes-v1.0.0.md)
-
-## Team and license
-
-Naveed Amar Guriro is the repository owner and recorded project author.
-See Git history for contributor attribution. The repository currently carries
-no license file.
