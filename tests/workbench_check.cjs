@@ -21,6 +21,7 @@ class Element {
     this.attributes = new Map(Object.entries(data.attributes ?? {}));
     this.id = this.attributes.get("id");
     this.value = data.value ?? "";
+    this.defaultValue = this.value;
     this.hidden = this.attributes.has("hidden");
     this.disabled = this.attributes.has("disabled");
     this.dataset = {};
@@ -156,6 +157,7 @@ async function verify() {
   for (const script of bundle.scripts) vm.runInContext(script, sandbox);
   await tick();
   assert.equal(calls.length, 2);
+  assert.equal(byId("examples").value, "filter");
   assert.equal(document.documentElement.dataset.theme, "dark");
   assert.match(byId("dataset-stats").textContent, /7 rows · 5 columns/);
   assert.match(byId("preview").innerHTML, /INT/);
@@ -190,7 +192,9 @@ async function verify() {
   ]) {
     change("examples", option, "change");
     assert.ok(byId("query").value.includes(expected));
+    assert.equal(byId("examples").value, option);
   }
+  assert.equal(calls.length, 2);
   click("copy-query");
   await tick();
   assert.equal(copied.at(-1), bundle.initial);
@@ -201,9 +205,13 @@ async function verify() {
 
   click("clear-query");
   assert.equal(byId("query").value, "");
+  assert.equal(byId("examples").value, "");
   click("run");
   assert.match(byId("query-error").textContent, /Enter a SQL query/);
   change("query", "SELECT (");
+  assert.equal(byId("examples").value, "custom");
+  assert.equal(byId("result-count").textContent, "Query failed · Previous run");
+  assert.match(byId("result").innerHTML, /previous query failed/);
   byId("query").setSelectionRange(8, 8);
   press("query", "Enter");
   assert.equal(byId("query").value, "SELECT (\n  ");

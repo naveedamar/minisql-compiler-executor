@@ -107,6 +107,59 @@ def test_desktop_workbench_and_compiler_visualizations(page):
     expect(page.locator("#output-plan")).to_contain_text("Project")
 
 
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_example_selection_follows_the_sql_draft_and_keeps_results_distinct(page, theme):
+    if theme == "light":
+        page.locator("#theme").click()
+    expect(page.locator("html")).to_have_css("color-scheme", theme)
+    examples = page.locator("#examples")
+    selection = examples.locator("option:checked")
+    query = page.locator("#query")
+    result_count = page.locator("#result-count")
+    expect(selection).to_have_text("Filter and sort")
+    expect(result_count).to_have_text("2 rows")
+
+    examples.select_option("projection")
+    expect(selection).to_have_text("Computed columns")
+    expect(query).to_be_focused()
+    example = query.input_value()
+    assert "inventory_value" in example
+    expect(result_count).to_have_text("2 rows · Previous run")
+    expect(page.locator("#result thead")).not_to_contain_text("inventory_value")
+
+    page.locator("#run").click()
+    expect(result_count).to_have_text("5 rows")
+    expect(page.locator("#result thead")).to_contain_text("inventory_value")
+    expect(selection).to_have_text("Computed columns")
+
+    edited = example.replace("LIMIT 5", "LIMIT 3")
+    assert edited != example
+    query.fill(edited)
+    expect(selection).to_have_text("Custom query")
+    expect(result_count).to_have_text("5 rows · Previous run")
+    page.locator("#explain").click()
+    expect(page.locator("#tab-plan")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#output-mode")).to_have_text("EXPLAIN")
+    expect(page.locator("#output-plan")).to_contain_text("Project")
+    expect(query).to_have_value(edited)
+    expect(selection).to_have_text("Custom query")
+    page.locator("#tab-results").click()
+    expect(result_count).to_have_text("3 rows")
+
+    query.fill(example)
+    expect(selection).to_have_text("Computed columns")
+    expect(result_count).to_have_text("3 rows · Previous run")
+    query.fill(" \t\n")
+    expect(selection).to_have_text("Examples")
+    examples.select_option("boolean")
+    expect(selection).to_have_text("Boolean expressions")
+    assert "in_stock" in query.input_value()
+    page.locator("#clear-query").click()
+    expect(query).to_have_value("")
+    expect(selection).to_have_text("Examples")
+    expect(result_count).to_have_text("3 rows · Previous run")
+
+
 @pytest.mark.parametrize("width", [320, 768])
 def test_responsive_layout(page, width):
     page.set_viewport_size({"width": width, "height": 850})

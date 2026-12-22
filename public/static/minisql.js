@@ -12,20 +12,26 @@
   const maxRequestBytes = Number(document.body.dataset.requestBytes);
   const preferenceKey = "minisql-workbench-v1";
   const query = byId("query");
+  const exampleSelect = byId("examples");
   const csv = byId("csv");
   const sampleCsv = csv.value;
-  const sampleQuery = query.value;
   const editor = new Editor(query, byId("code-display"), byId("gutter"), byId("cursor-position"));
   const tree = new AstTree(byId);
   const result = byId("result");
   const datasetPanel = byId("dataset-panel");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const examples = {
-    filter: sampleQuery,
+    filter: query.defaultValue,
     projection: "SELECT name, price, price * stock AS inventory_value\nFROM products\nORDER BY price * stock DESC\nLIMIT 5;",
     boolean: "SELECT name, price >= 100 AS premium, NOT (stock = 0) AS in_stock\nFROM products\nORDER BY price DESC;",
     wildcard: "SELECT *\nFROM products\nLIMIT 10;"
   };
+
+  function syncExampleSelection() {
+    const source = query.value;
+    const example = Object.entries(examples).find(([, sql]) => sql === source);
+    exampleSelect.value = example?.[0] ?? (source.trim() ? "custom" : "");
+  }
 
   function readPreferences() {
     try {
@@ -360,15 +366,17 @@
     const end = Math.min(start + resultPageSize, rows.length);
     const failed = Boolean(report?.error);
     const loading = Boolean(runRequest);
+    const previousRun = stale ? " · Previous run" : "";
     byId("copy-results").disabled = loading || failed || columns.length === 0;
     byId("export-results").disabled = byId("copy-results").disabled;
     byId("result-count").textContent = loading ? "Running query…" :
-      failed ? "Query failed" : report ? count(rows.length, "row") + (stale ? " · Previous run" : "") : "No query run";
+      report ? (failed ? "Query failed" : count(rows.length, "row")) + previousRun : "No query run";
     byId("pagination").hidden = failed || rows.length <= resultPageSize;
     byId("previous-page").disabled = resultPage === 0;
     byId("next-page").disabled = end >= rows.length;
     byId("page-range").textContent = rows.length ? number.format(start + 1) + "–" + number.format(end) + " of " + number.format(rows.length) : "";
-    if (failed) result.innerHTML = empty("Query failed. Review the diagnostic above the editor controls.");
+    if (failed) result.innerHTML = empty(stale ? "The previous query failed. Run the current query to refresh." :
+      "Query failed. Review the diagnostic above the editor controls.");
     else if (columns.length) result.innerHTML = dataTable(columns, rows.slice(start, end), { start }) +
       (rows.length ? "" : empty("Query completed without matching rows."));
     else result.innerHTML = empty(loading ? "Waiting for the compiler…" : "Run a query to see results.");
@@ -545,15 +553,17 @@
   docs.addEventListener("click", event => { if (event.target === docs) docs.close(); });
   docs.addEventListener("close", () => byId("docs-open").focus());
 
-  on("examples", "change", event => {
-    const example = examples[event.target.value];
-    if (example) {
+  on("examples", "change", () => {
+    const example = examples[exampleSelect.value];
+    if (example && example !== query.value) {
       editor.setValue(example);
       query.focus();
     }
-    event.target.value = "";
   });
-  on("query", "input", invalidateRun);
+  on("query", "input", () => {
+    syncExampleSelection();
+    invalidateRun();
+  });
   on("run", "click", () => run());
   on("explain", "click", () => run(true));
   on("clear-query", "click", () => {
@@ -720,6 +730,7 @@
   applyTheme();
   applySplit();
   setDatasetView(datasetView);
+  syncExampleSelection();
   setTab(activeTab);
   schedulePreview();
   run();

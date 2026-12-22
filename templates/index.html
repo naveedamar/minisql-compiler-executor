@@ -43,11 +43,12 @@
             <h2 id="editor-title"><span class="heading-icon" aria-hidden="true">&gt;_</span> SQL Editor</h2>
           </div>
           <select id="examples" aria-label="Load an example query">
-            <option value="">Examples</option>
-            <option value="filter">Filter and sort</option>
+            <option value="" disabled>Examples</option>
+            <option value="filter" selected>Filter and sort</option>
             <option value="projection">Computed columns</option>
             <option value="boolean">Boolean expressions</option>
             <option value="wildcard">All columns</option>
+            <option value="custom" disabled>Custom query</option>
           </select>
         </div>
         <div class="code-editor" id="code-editor">
