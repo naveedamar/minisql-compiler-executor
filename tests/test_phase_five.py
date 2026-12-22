@@ -41,7 +41,7 @@ def test_page_metadata_icon_and_security_headers():
         assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
-@pytest.mark.parametrize("limit", ["0", "-1", "invalid"])
+@pytest.mark.parametrize("limit", ["0", "-1", "invalid", "2097153"])
 def test_invalid_request_limit_fails_at_startup(limit, monkeypatch):
     monkeypatch.setenv("MINISQL_MAX_REQUEST_BYTES", limit)
     with pytest.raises(ValueError):

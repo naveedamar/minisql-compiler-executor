@@ -16,7 +16,8 @@
   <script src="{{ url_for('static', filename='compiler-viz.js') }}" defer></script>
   <script src="{{ url_for('static', filename='minisql.js') }}" defer></script>
 </head>
-<body data-run-url="{{ url_for('api_run') }}" data-dataset-url="{{ url_for('api_dataset') }}">
+<body data-run-url="{{ url_for('api_run') }}" data-dataset-url="{{ url_for('api_dataset') }}"
+      data-upload-bytes="{{ upload_bytes }}" data-request-bytes="{{ request_bytes }}">
   <a class="skip-link" href="#query">Skip to SQL editor</a>
   <header class="topbar">
     <div class="topbar-inner">
@@ -78,9 +79,10 @@ LIMIT 5;</textarea>
       <section class="panel dataset-panel" id="dataset-panel" aria-labelledby="dataset-title">
         <div class="panel-heading">
           <h2 id="dataset-title"><span class="heading-icon" aria-hidden="true">▤</span> Dataset</h2>
-          <button type="button" id="choose-csv" class="button"><span aria-hidden="true">↑</span> Upload CSV</button>
+          <button type="button" id="choose-csv" class="button" aria-describedby="dataset-limits"><span aria-hidden="true">↑</span> Upload CSV</button>
           <input type="file" id="csv-file" accept=".csv,text/csv" aria-label="Upload a CSV file" hidden>
         </div>
+        <p id="dataset-limits" class="muted">CSV only · Max {{ upload_mib }} MiB · {{ csv_rows }} rows · {{ csv_columns }} columns</p>
         <div class="dataset-meta">
           <div class="file-details">
             <span id="dataset-name">sample_products.csv</span>
@@ -214,6 +216,10 @@ FROM dataset
 [LIMIT count]</pre>
       <p><code>FROM</code> names the active CSV. <code>SELECT *</code> returns all columns. Column names are case-insensitive.</p>
       <p>Use <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run. <strong>Explain</strong> runs the query and opens its plan. Use the other output tabs to inspect intermediate stages.</p>
+      <p><strong>CSV limits.</strong> Upload or drop a UTF-8 <code>.csv</code> file up to {{ upload_mib }} MiB ({{ "{:,}".format(upload_bytes) }} bytes).
+        CSV text can contain up to {{ csv_chars }} characters, {{ csv_rows }} data rows, and {{ csv_columns }} columns.
+        The entire JSON request, including SQL and escaping, is capped at {{ "{:,}".format(request_bytes) }} bytes
+        ({{ request_mib }} MiB by default).</p>
       <p><a href="https://github.com/naveedamar/minisql-compiler-executor/blob/HEAD/docs/sql-grammar.md">Full SQL grammar and CSV rules ↗</a></p>
     </div>
   </dialog>

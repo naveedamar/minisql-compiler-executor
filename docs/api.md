@@ -7,6 +7,7 @@ nonempty strings. Source positions are one-based and may be `null`.
 | --- | --- |
 | `GET /` | Serves the workbench with the bundled sample dataset |
 | `GET /favicon.ico` | Serves the MiniSQL icon |
+| `GET /health` | Returns `{"status":"ok"}` for a running Flask instance |
 | `POST /api/run` | Compiles and executes a query |
 | `POST /api/dataset` | Validates a CSV and returns schema and preview |
 | `OPTIONS /api/run` | Returns an empty compiler report and `Allow: POST, OPTIONS` |
@@ -33,8 +34,8 @@ A successful response has `error: null` and includes the following fields.
 | `columns`, `rows` | Ordered result labels and row objects keyed by label |
 | `phases` | `input`, `lexical`, `syntax`, `semantic`, `optimization`, `execution`, and `results`, each marked `complete`, `failed`, or `unavailable` |
 
-Artifacts from completed stages and partial artifacts from the failed stage
-are retained in compiler errors. Non-finite floats serialize as JSON `null`.
+Compiler diagnostics retain completed and partial stage artifacts within the
+response budget. Non-finite floats serialize as JSON `null`.
 
 ## Preview a dataset
 
@@ -52,7 +53,7 @@ A CSV validation error from this route contains only the diagnostic under
 | 404 / 405 | Unknown API path or unsupported method |
 | 413 | Body exceeds the application or upstream request limit |
 | 415 | Request media type is not JSON |
-| 422 | CSV, lexical, syntax, semantic, or execution-limit diagnostic |
+| 422 | CSV, lexical, syntax, semantic, execution-limit, or response-size diagnostic |
 | 500 | Runtime failure, including out-of-range arithmetic, or unexpected server error |
 
 API diagnostics have `phase`, `message`, `line`, `col`, and `suggestions`.
@@ -62,13 +63,28 @@ are logged server-side.
 
 ## Request and resource limits
 
-- Default JSON body cap is 2 MiB. [Runtime configuration](architecture.md#production-readiness)
-- CSV caps are 1,048,576 characters, 10,000 data rows, and 128 columns. The
-  browser upload control caps files at 1 MiB. The standard Python CSV field
-  size limit also applies.
+- The maximum JSON request body is 2 MiB (2,097,152 bytes), including field
+  names, SQL, and JSON escaping. `MINISQL_MAX_REQUEST_BYTES` can lower the cap.
+- The browser accepts UTF-8 `.csv` files up to 1 MiB (1,048,576 bytes) through
+  both the upload control and drag-and-drop. The JSON API accepts CSV text,
+  so it has no file metadata or filename to validate.
+- All CSV text, including pasted and decoded file contents, is capped at
+  1,048,576 Unicode code points, 10,000 data rows excluding the header, and
+  128 columns. The Python CSV parser’s field size limit also applies. A
+  multibyte text value can exceed 1 MiB when encoded and still fit the CSV
+  character and JSON request limits.
 - SQL is capped at 16,384 characters and 2,048 tokens, excluding end-of-input.
   Expression trees are limited to 64 levels, and excessive parser recursion
   yields a syntax diagnostic.
-- Results are capped at 100,000 cells and a conservative 4 MiB estimated JSON
-  budget for result rows. Use `LIMIT` or select fewer columns when reaching
-  either result cap.
+- Projection stops at 100,000 cells or a conservative 4 MiB estimated budget
+  for result-row JSON. The complete serialized response on either POST route
+  has a separate 4 MiB (4,194,304-byte) cap. It includes every artifact,
+  result row, escape sequence, and the trailing newline.
+- If a complete report cannot fit, the API returns HTTP 422 with a
+  `Response` diagnostic and no partial artifacts or results. Use `LIMIT`,
+  select fewer columns, or simplify the SQL. For preview responses, try
+  shorter values or fewer columns.
+
+Vercel applies its own default 4.5 MB limits to incoming bodies and
+non-streamed responses. A platform-level rejection can use Vercel’s error
+format. [Vercel Function limits](https://vercel.com/docs/functions/limitations)

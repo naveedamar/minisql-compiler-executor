@@ -99,12 +99,13 @@ Object.assign(document, {
   }
 });
 document.body.dataset = {
-  runUrl: bundle.body["data-run-url"], datasetUrl: bundle.body["data-dataset-url"]
+  runUrl: bundle.body["data-run-url"], datasetUrl: bundle.body["data-dataset-url"],
+  uploadBytes: bundle.body["data-upload-bytes"], requestBytes: bundle.body["data-request-bytes"]
 };
 
 const navigator = { clipboard: { async writeText(text) { copied.push(text); } } };
 const sandbox = vm.createContext({
-  document, navigator, window: {}, Event, Blob, TextDecoder, AbortController, performance,
+  document, navigator, window: {}, Event, Blob, TextDecoder, TextEncoder, AbortController, performance,
   URL: { createObjectURL(value) { blob = value; return "blob:fixture"; }, revokeObjectURL() {} },
   localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
   getComputedStyle: () => ({ lineHeight: "24px" }),
@@ -137,7 +138,8 @@ function change(id, value, event = "input") {
 }
 
 function file(name, content) {
-  return { name, async arrayBuffer() { return new TextEncoder().encode(content).buffer; } };
+  const bytes = new TextEncoder().encode(content);
+  return { name, size: bytes.length, async arrayBuffer() { return bytes.buffer; } };
 }
 
 function tab(id) {

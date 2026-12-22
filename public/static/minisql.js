@@ -8,7 +8,8 @@
   const number = new Intl.NumberFormat();
   const sampleName = "sample_products.csv";
   const resultPageSize = 25;
-  const maxCsvFileBytes = 1024 * 1024;
+  const maxCsvFileBytes = Number(document.body.dataset.uploadBytes);
+  const maxRequestBytes = Number(document.body.dataset.requestBytes);
   const preferenceKey = "minisql-workbench-v1";
   const query = byId("query");
   const csv = byId("csv");
@@ -130,10 +131,15 @@
   }
 
   async function requestJSON(url, payload, signal) {
+    const body = JSON.stringify(payload);
+    if (body.length * 3 > maxRequestBytes && new TextEncoder().encode(body).length > maxRequestBytes) {
+      return { error: { phase: "Request", message: "The JSON request exceeds " +
+        number.format(maxRequestBytes) + " bytes. Use a smaller dataset or query." } };
+    }
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body,
       signal
     });
     // Match whole JSON strings as well as numbers so digit sequences inside strings stay untouched.
@@ -228,7 +234,7 @@
       return;
     }
     if (file.size > maxCsvFileBytes) {
-      message("dataset-error", "Choose a CSV file no larger than 1 MiB.");
+      message("dataset-error", "Choose a CSV file no larger than " + number.format(maxCsvFileBytes) + " bytes.");
       return;
     }
     try {

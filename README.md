@@ -56,7 +56,27 @@ python3 -m venv .venv
 
 Open <http://127.0.0.1:5000> to load the workbench. The built-in sample should
 run automatically. The local Flask server starts with debug mode disabled.
-[Production WSGI setup](docs/architecture.md#production-readiness)
+
+## Deploy to Vercel Hobby
+
+1. Push the release changes to your own GitHub repository and sign in to
+   Vercel in your Hobby workspace.
+2. Choose **Add New → Project** and import the repository. Set **Root
+   Directory** to the repository root and confirm **Flask** as the framework
+   preset. Leave build, install, and output overrides at their defaults.
+3. Select **Deploy**. Vercel detects `app.py`, installs `requirements.txt`,
+   and serves browser assets from `public/`. MiniSQL needs no credentials,
+   storage integration, or custom environment variables.
+4. Open the URL shown in the successful deployment. Check that `/health`
+   returns `{"status":"ok"}`, `/favicon.ico` loads, and the home page runs the
+   bundled sample. Upload a small CSV and check the results and AST views.
+   Verify that an oversized API request returns a structured error when it
+   reaches Flask.
+
+To use Vercel’s CLI locally after installing it, install the Python
+requirements and run `vercel dev` from the repository root. For an existing
+Vercel project, first link the directory with `vercel link`. Use the local URL
+printed by the CLI. [Vercel Flask guide](https://vercel.com/docs/frameworks/backend/flask)
 
 ## Supported SQL
 
@@ -110,7 +130,7 @@ system libraries are missing. [Local checks and screenshot capture](CONTRIBUTING
 | --- | --- |
 | `app.py` | Flask entry point, HTML and JSON routes |
 | `backend/` | CSV ingestion, compiler phases, and execution |
-| `templates/`, `static/` | Workbench markup, styles, scripts, and favicon |
+| `templates/`, `public/` | Jinja templates, CDN-ready styles and scripts, and favicon |
 | `sample_products.csv` | Dataset loaded on startup |
 | `tests/` | Compiler, API, JavaScript, and browser tests |
 | `docs/` | Architecture, SQL and API reference, and screenshots |
@@ -120,20 +140,22 @@ system libraries are missing. [Local checks and screenshot capture](CONTRIBUTING
 
 - Each request works with one in-memory CSV. The grammar has no writes, joins,
   aggregates, grouping, subqueries, or quoted identifiers.
-- Statements and datasets have size and complexity caps. Result amplification
-  has a separate budget. [API limits](docs/api.md#request-and-resource-limits)
+- CSV files can be up to 1 MiB. CSV text is limited to 1,048,576 characters,
+  10,000 data rows, and 128 columns. The complete JSON request and response
+  caps are 2 MiB and 4 MiB respectively. [API limits](docs/api.md#request-and-resource-limits)
 - Inferred types apply to whole columns. Non-finite numbers serialize as JSON
   `null`. CSV exports preserve text as entered, including cells that
   spreadsheet software may interpret as formulas.
-- The application has no accounts or persistent datasets. Hosting and
-  host-level traffic controls are part of Phase 6.
+- The application has no accounts or persistent datasets. Browser storage is
+  optional and holds workbench preferences only.
 
 ## Roadmap
 
 Phases 1–4 delivered reliability fixes, compiler correctness and optimization,
 the interactive workbench, and compiler visualizations. Phase 5 covers test
 expansion, documentation, safeguards, CI, and production preparation.
-Phase 6 covers deployment and live verification. [Changelog](CHANGELOG.md)
+Phase 6 prepares the v1.0.0 release for Vercel Hobby. The repository owner
+handles deployment and live verification. [Changelog](CHANGELOG.md), [v1.0.0 release notes](docs/release-notes-v1.0.0.md)
 
 ## Team and license
 

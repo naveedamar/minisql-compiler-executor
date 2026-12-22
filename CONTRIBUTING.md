@@ -18,13 +18,13 @@ tests are skipped when Playwright is missing.
 To match the standalone CI syntax check on Linux or macOS, run the following.
 
 ```sh
-for file in static/*.js tests/*.cjs; do node --check "$file" || exit 1; done
+for file in public/static/*.js tests/*.cjs; do node --check "$file" || exit 1; done
 ```
 
 In PowerShell, run the following.
 
 ```powershell
-Get-ChildItem static/*.js, tests/*.cjs | ForEach-Object {
+Get-ChildItem public/static/*.js, tests/*.cjs | ForEach-Object {
   node --check $_.FullName
   if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed" }
 }

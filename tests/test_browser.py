@@ -166,3 +166,88 @@ def test_uploaded_markup_is_text_in_the_editor_and_compiler_outputs(page):
     expect(page.locator("#query-error")).to_contain_text("Semantic error")
     expect(page.locator("#phase-semantic")).to_have_attribute("data-state", "failed")
     assert page.locator("mini-header, mini-cell, mini-literal").count() == 0
+
+
+def make_csv_upload(size):
+    prefix = b"id,text\n1,ready\n"
+    row = b"2," + b"a" * 32_000 + b"\n"
+    count, remainder = divmod(size - len(prefix) - 3, len(row))
+    return prefix + row * count + b"3," + b"a" * remainder + b"\n"
+
+
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+def test_browser_upload_uses_inclusive_file_byte_limit(page, delta):
+    limit = int(page.locator("body").get_attribute("data-upload-bytes"))
+    csv = make_csv_upload(limit + delta)
+    assert len(csv) == limit + delta
+    page.locator("#csv-file").set_input_files({
+        "name": "boundary.csv", "mimeType": "text/csv", "buffer": csv,
+    })
+    if delta > 0:
+        expect(page.locator("#dataset-error")).to_contain_text("1,048,576 bytes")
+        expect(page.locator("#dataset-name")).to_have_text("sample_products.csv")
+    else:
+        expect(page.locator("#dataset-name")).to_have_text("boundary.csv")
+        expect(page.locator("#preview")).to_contain_text("ready")
+    expect(page.locator("#dataset-limits")).to_have_text("CSV only · Max 1 MiB · 10,000 rows · 128 columns")
+
+
+def test_drop_and_pasted_csv_enforce_the_same_limits(page):
+    docs = page.locator("#docs")
+    page.locator("#docs-open").click()
+    expect(docs).to_contain_text("1,048,576 characters")
+    expect(docs).to_contain_text("2 MiB by default")
+    page.locator("#docs-close").click()
+
+    def drop_file(filename, content):
+        transfer = page.evaluate_handle(
+            "([name, text]) => { const data = new DataTransfer(); "
+            "data.items.add(new File([text], name, {type: 'text/csv'})); return data; }",
+            [filename, content],
+        )
+        page.locator("#dataset-panel").dispatch_event("drop", {"dataTransfer": transfer})
+
+    limit = int(page.locator("body").get_attribute("data-upload-bytes"))
+    drop_file("ignored.csv", "a" * (limit + 1))
+    expect(page.locator("#dataset-error")).to_contain_text("1,048,576 bytes")
+    drop_file("replacement.csv", "id\n99")
+    expect(page.locator("#preview")).to_contain_text("99")
+
+    page.locator("#dataset-source").click()
+    source = page.locator("#csv")
+    expect(source).to_be_visible()
+
+    def paste_csv(text):
+        source.evaluate(
+            "(element, text) => { element.value = text; "
+            "element.dispatchEvent(new InputEvent('input', {inputType: 'insertFromPaste', bubbles: true})); }",
+            text,
+        )
+
+    paste_csv("id\n" + "1\n" * 10_001)
+    expect(page.locator("#dataset-error")).to_contain_text("10,000 data rows")
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.evaluate("text => navigator.clipboard.writeText(text)", ",".join(f"c{i}" for i in range(129)))
+    source.press("ControlOrMeta+a")
+    source.press("ControlOrMeta+v")
+    expect(page.locator("#dataset-error")).to_contain_text("128 columns")
+    paste_csv("id\n" + "a" * limit)
+    expect(page.locator("#dataset-error")).to_contain_text("1,048,576 characters")
+    paste_csv("id\n" + "🌱" * (limit // 2 + 1))
+    expect(page.locator("#dataset-error")).to_contain_text("2,097,152 bytes")
+
+
+def test_browser_works_without_storage_and_reloads_the_sample(page):
+    page.add_init_script("Object.defineProperty(window, 'localStorage', {get() { throw new Error('disabled'); }});")
+    page.reload()
+    expect(page.locator("#status-dot")).to_have_attribute("data-state", "success")
+    page.locator("#theme").click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.locator("#csv-file").set_input_files({
+        "name": "temporary.csv", "mimeType": "text/csv", "buffer": b"id\n99\n",
+    })
+    expect(page.locator("#preview")).to_contain_text("99")
+    page.reload()
+    expect(page.locator("#dataset-stats")).to_contain_text("7 rows")
+    expect(page.locator("#dataset-name")).to_have_text("sample_products.csv")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")

@@ -12,7 +12,7 @@ preferences in local storage and sends query and CSV text to the same origin.
 | Semantic | `backend/semantic.py` | Inferred schema, bindings, and bound AST |
 | Optimization | `backend/optimizer.py`, `backend/expressions.py` | Optimized AST and ordered rewrite trace |
 | Execution | `backend/executor.py` | Operator trace, labels, and projected rows |
-| Presentation | `app.py`, `templates/`, `static/` | JSON report and browser visualizations |
+| Presentation | `app.py`, `templates/`, `public/` | JSON report and browser visualizations |
 
 `backend/compiler.py` orchestrates the stages. It keeps separate snapshots of
 the parsed, bound, and optimized trees. The semantic pass validates both sides
@@ -35,22 +35,23 @@ surfaces use `textContent`.
 
 ## Production readiness
 
-Install `requirements-production.txt` in a virtual environment. Waitress is
-a WSGI server available on Windows, Linux, and macOS. Use the following
-loopback command for a local production-server check.
+Vercel’s Flask preset detects the module-level `app` in `app.py` and
+installs `requirements.txt` on the native Python runtime. The project uses
+the platform defaults, so it has no `vercel.json`. CSS and JavaScript live
+in `public/static/` and the favicon lives in `public/`, which Vercel serves
+through its CDN. Local Flask serves the same files at the same URLs.
+`templates/index.html` and `sample_products.csv` are used by the Python
+function to render the initial workbench. [Vercel Flask guide](https://vercel.com/docs/frameworks/backend/flask)
 
-```sh
-waitress-serve --listen=127.0.0.1:8000 --max-request-body-size=2097152 app:app
-```
+Flask starts with debug disabled. `MINISQL_MAX_REQUEST_BYTES` optionally
+lowers the 2 MiB request cap before startup. MiniSQL holds submitted data
+and compiler state in request memory and uses no server sessions, database,
+or persistent upload storage. API responses are marked `no-store`.
+`/health` returns a small liveness response without running the compiler.
 
-The WSGI app starts with Flask debug disabled. Set
-`MINISQL_MAX_REQUEST_BYTES` in the process environment before startup only
-when overriding the default 2 MiB JSON body cap. Supply a positive integer in
-bytes and coordinate it with the Waitress and reverse-proxy body limits.
-The server or proxy can reject oversized bodies before Flask, in which case
-the response may use that server's error format. MiniSQL uses no session
-secret or database credentials.
-
-Deployment in Phase 6 includes selecting the host and configuring HTTPS,
-upstream request limits, request timeouts, and deployment-specific concurrency
-and monitoring. [Flask deployment guide](https://flask.palletsprojects.com/en/stable/deploying/), [Waitress options](https://docs.pylonsproject.org/projects/waitress/en/stable/arguments.html)
+The executor bounds result cells and estimates result-row JSON size before
+appending rows. The HTTP layer then counts the bytes of escaped JSON as the
+entire report is encoded. If the response would exceed 4 MiB, the server
+returns a structured 422 diagnostic without sending a partial report.
+This keeps buffered responses below Vercel’s 4.5 MB platform limit.
+[API limits](api.md#request-and-resource-limits), [Vercel Function limits](https://vercel.com/docs/functions/limitations)

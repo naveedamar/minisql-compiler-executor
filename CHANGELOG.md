@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased — Phase 5
+## v1.0.0
+
+- Prepared the Flask application for Vercel Hobby’s native Python runtime
+  and moved public assets into the documented CDN directory.
+- Added a lightweight health endpoint, a complete API response cap, and
+  visible CSV upload and dataset limits in the workbench.
+- Added release regression coverage for request and response sizing, Unicode,
+  file boundaries, and operation without browser storage.
+
+## Phase 5
 
 - Added compiler and API regression coverage and browser tests for both
   themes, responsive layouts, visualizations, uploads, and exports.

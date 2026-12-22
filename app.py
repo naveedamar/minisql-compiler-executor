@@ -1,3 +1,4 @@
+from json import JSONEncoder
 from math import isfinite
 from os import environ
 from pathlib import Path
@@ -7,7 +8,7 @@ from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import BadRequest, HTTPException, InternalServerError, UnsupportedMediaType
 
 from backend.compiler import compile_and_run, new_report
-from backend.csv_data import read_csv
+from backend.csv_data import MAX_CSV_CHARS, MAX_CSV_COLUMNS, MAX_CSV_ROWS, read_csv
 from backend.errors import MiniSQLError
 from backend.semantic import cast_value, infer_schema
 
@@ -41,12 +42,17 @@ class MiniSQLApp(Flask):
     json_provider_class = StrictJSONProvider
 
 
-app = MiniSQLApp(__name__)
-app.config.update(DEBUG=False, MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+MIB = 1024 * 1024
+MAX_UPLOAD_BYTES = MIB
+MAX_REQUEST_BYTES = 2 * MIB
+MAX_RESPONSE_BYTES = 4 * MIB
+
+app = MiniSQLApp(__name__, static_folder="public/static", static_url_path="/static")
+app.config.update(DEBUG=False, MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES)
 if "MINISQL_MAX_REQUEST_BYTES" in environ:
     request_bytes = int(environ["MINISQL_MAX_REQUEST_BYTES"])
-    if request_bytes <= 0:
-        raise ValueError("MINISQL_MAX_REQUEST_BYTES must be a positive integer")
+    if not 0 < request_bytes <= MAX_REQUEST_BYTES:
+        raise ValueError(f"MINISQL_MAX_REQUEST_BYTES must be between 1 and {MAX_REQUEST_BYTES}")
     app.config["MAX_CONTENT_LENGTH"] = request_bytes
 
 SAMPLE_CSV = Path(__file__).parent / "sample_products.csv"
@@ -56,12 +62,26 @@ PREVIEW_ROWS = 6
 
 @app.route("/")
 def index():
-    return render_template("index.html", sample_csv=SAMPLE_TEXT)
+    return render_template(
+        "index.html", sample_csv=SAMPLE_TEXT, upload_bytes=MAX_UPLOAD_BYTES,
+        upload_mib=MAX_UPLOAD_BYTES // MIB, csv_chars=f"{MAX_CSV_CHARS:,}",
+        csv_rows=f"{MAX_CSV_ROWS:,}", csv_columns=MAX_CSV_COLUMNS,
+        request_bytes=app.config["MAX_CONTENT_LENGTH"], request_mib=MAX_REQUEST_BYTES // MIB,
+    )
 
 
 @app.get("/favicon.ico")
 def favicon():
-    return send_from_directory(app.static_folder, "favicon.ico", mimetype="image/vnd.microsoft.icon")
+    return send_from_directory(Path(app.root_path) / "public", "favicon.ico", mimetype="image/vnd.microsoft.icon")
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
+
+
+def is_api_request():
+    return request.path == "/api" or request.path.startswith("/api/")
 
 
 @app.after_request
@@ -73,6 +93,8 @@ def security_headers(response):
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if is_api_request() or request.path == "/health":
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -96,9 +118,30 @@ def read_json_fields(*fields):
 
 
 def api_options(payload):
-    response = jsonify(payload)
+    response = api_json(payload)
     response.headers["Allow"] = "POST, OPTIONS"
     return response
+
+
+def api_json(payload, status=200):
+    # ASCII-escaped JSON makes every character one wire byte, including escape sequences.
+    encoder = JSONEncoder(ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    body = bytearray()
+    for chunk in encoder.iterencode(json_safe(payload)):
+        if len(body) + len(chunk) + 1 > MAX_RESPONSE_BYTES:
+            advice = (
+                "Use LIMIT, select fewer columns, or simplify the query."
+                if request.endpoint == "api_run" else "Use shorter values or fewer columns in the CSV."
+            )
+            error = MiniSQLError("Response", f"The JSON response exceeds {MAX_RESPONSE_BYTES:,} bytes. {advice}")
+            diagnostic = new_report() if request.endpoint == "api_run" else {}
+            diagnostic["error"] = error.to_dict()
+            response = jsonify(diagnostic)
+            response.status_code = 422
+            return response
+        body.extend(chunk.encode("ascii"))
+    body.append(10)
+    return app.response_class(bytes(body), status=status, mimetype="application/json")
 
 
 @app.route("/api/run", methods=["POST", "OPTIONS"], merge_slashes=False)
@@ -109,9 +152,9 @@ def api_run():
     payload = read_json_fields("query", "csv")
     report = compile_and_run(payload["query"], payload["csv"])
     if report["error"] is None:
-        return jsonify(report)
+        return api_json(report)
     status = 500 if report["error"]["phase"] == "Runtime" else 422
-    return jsonify(report), status
+    return api_json(report, status)
 
 
 @app.route("/api/dataset", methods=["POST", "OPTIONS"], merge_slashes=False)
@@ -128,13 +171,15 @@ def api_dataset():
             for row in raw_rows[:PREVIEW_ROWS]
         ]
     except MiniSQLError as error:
-        return jsonify(error=error.to_dict()), 422
-    return jsonify(columns=columns, symbol_table=schema, rows=rows, row_count=len(raw_rows), error=None)
+        return api_json({"error": error.to_dict()}, 422)
+    return api_json({
+        "columns": columns, "symbol_table": schema, "rows": rows, "row_count": len(raw_rows), "error": None,
+    })
 
 
 @app.errorhandler(HTTPException)
 def handle_http_error(error):
-    if request.path != "/api" and not request.path.startswith("/api/"):
+    if not is_api_request():
         return error
 
     report = new_report()
