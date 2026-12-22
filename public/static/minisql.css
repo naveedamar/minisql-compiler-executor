@@ -1,27 +1,30 @@
 :root {
   color-scheme: dark;
-  --canvas: #101521;
-  --chrome: #141a29;
-  --panel: #171e2e;
-  --editor: #101725;
-  --raised: #20283a;
-  --hover: #28334a;
-  --line: #2d394f;
-  --line-soft: #253044;
-  --text: #ebeff8;
-  --muted: #a5b2c8;
-  --dim: #8797b2;
-  --accent: #a5adff;
-  --accent-strong: #4d4ccf;
-  --accent-hover: #4542bd;
-  --accent-soft: #262c51;
+  --canvas: #111111;
+  --chrome: #161616;
+  --panel: #181818;
+  --editor: #121212;
+  --raised: #202020;
+  --hover: #292929;
+  --line: #333333;
+  --line-soft: #262626;
+  --connector: #646464;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --dim: #8f8f99;
+  --accent: #a78bfa;
+  --accent-strong: #6d54c5;
+  --accent-hover: #765dd0;
+  --accent-soft: #282237;
   --good: #72d9a8;
   --error: #ff9da9;
-  --error-soft: #3a2434;
+  --error-soft: #39232a;
   --string: #83d8bd;
   --number: #f3bc8a;
-  --comment: #929fb6;
-  --bracket: #2d3963;
+  --comment: #93939a;
+  --bracket: #221b2d;
+  --selection: color-mix(in srgb, var(--accent) 18%, transparent);
+  --backdrop: #000000b0;
   --font: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --radius: 7px;
@@ -37,6 +40,7 @@
   --hover: #e4eaf5;
   --line: #c9d2e3;
   --line-soft: #dfe5ef;
+  --connector: var(--line);
   --text: #1d2941;
   --muted: #4b5c76;
   --dim: #536480;
@@ -51,6 +55,8 @@
   --number: #8b4518;
   --comment: #596982;
   --bracket: #dedfff;
+  --selection: color-mix(in srgb, var(--accent) 35%, transparent);
+  --backdrop: #090e18b0;
 }
 
 * { box-sizing: border-box; }
@@ -213,7 +219,7 @@ kbd {
   -webkit-text-fill-color: transparent;
   outline: none;
 }
-.code-editor textarea::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.code-editor textarea::selection { background: var(--selection); }
 .code-display { overflow: hidden; pointer-events: none; }
 .code-lines { display: block; width: max-content; transform: translate(var(--scroll-x, 0), var(--scroll-y, 0)); }
 .gutter-lines { transform: translateY(var(--scroll-y, 0)); }
@@ -331,7 +337,7 @@ table .cell-type { display: block; color: var(--muted); font: 10px/1.2 var(--mon
 .status-dot[data-state="error"] { background: var(--error); }
 
 dialog { max-width: min(540px, calc(100% - 32px)); padding: 0; border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); background: var(--panel); }
-dialog::backdrop { background: #090e18b0; }
+dialog::backdrop { background: var(--backdrop); }
 .docs-body { padding: 14px; }
 .docs-body p { margin-block-start: 12px; }
 .docs-body pre { padding: 10px; overflow: auto; background: var(--editor); font-size: 12px; }

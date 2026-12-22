@@ -10,7 +10,7 @@
   width: 12px;
   height: 1px;
   flex: none;
-  background: var(--line);
+  background: var(--connector);
   content: "";
 }
 .pipeline button {
@@ -100,7 +100,7 @@
 .ast-viewport:focus-visible { outline-offset: -2px; }
 .ast-size { position: relative; overflow: hidden; }
 .ast-chart { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
-.ast-edges { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--line); stroke-width: 1.5; }
+.ast-edges { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--connector); stroke-width: 1.5; }
 .ast-node {
   position: absolute;
   display: grid;
