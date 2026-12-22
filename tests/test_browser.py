@@ -160,7 +160,7 @@ def test_example_selection_follows_the_sql_draft_and_keeps_results_distinct(page
     expect(result_count).to_have_text("3 rows · Previous run")
 
 
-@pytest.mark.parametrize("width", [320, 768])
+@pytest.mark.parametrize("width", [320, 375, 390, 768])
 def test_responsive_layout(page, width):
     page.set_viewport_size({"width": width, "height": 850})
     expect(page.locator("#workspace-divider")).to_be_hidden()
@@ -170,9 +170,92 @@ def test_responsive_layout(page, width):
     assert page.evaluate("document.documentElement.scrollWidth") == width
     page.locator("#theme").click()
     expect(page.locator("html")).to_have_css("color-scheme", "light")
+    page.locator("#preview-size").select_option("25")
+    expect(page.locator("#preview tbody tr")).to_have_count(7)
     page.locator("#phase-execution").click()
     expect(page.locator("#output-plan")).to_contain_text("Scan")
     assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+def test_preview_sizes_use_cached_rows_and_sql_runs_against_the_full_csv(page):
+    size = page.locator("#preview-size")
+    rows = page.locator("#preview tbody tr")
+    expect(size).to_have_value("5")
+    expect(rows).to_have_count(5)
+    requests = []
+
+    def record_preview(request):
+        if request.url.endswith("/api/dataset"):
+            requests.append(request.post_data_json["preview_rows"])
+
+    page.on("request", record_preview)
+    size.select_option("10")
+    expect(rows).to_have_count(7)
+    assert requests == []
+
+    file_input = page.locator("#csv-file")
+    csv = "id\n" + "".join(f"{i}\n" for i in range(1, 31))
+    file_input.set_input_files({"name": "large.csv", "mimeType": "text/csv", "buffer": csv.encode()})
+    expect(page.locator("#dataset-stats")).to_contain_text("30 rows")
+    expect(size).to_have_value("10")
+
+    for selected in (5, 10, 15, 20, 25):
+        size.select_option(str(selected))
+        expect(rows).to_have_count(selected)
+        expect(rows.last.locator("td")).to_have_text(str(selected))
+    assert requests == [25]
+
+    page.locator("#query").fill("SELECT id FROM data ORDER BY id DESC")
+    page.locator("#run").click()
+    expect(page.locator("#result-count")).to_have_text("30 rows")
+    expect(page.locator("#result tbody td").first).to_have_text("30")
+    size.select_option("15")
+    expect(page.locator("#result-count")).to_have_text("30 rows")
+    assert requests == [25]
+
+    file_input.set_input_files({
+        "name": "small.csv", "mimeType": "text/csv", "buffer": b"id\n8\n9\n10\n",
+    })
+    expect(rows).to_have_count(3)
+    expect(size).to_have_value("15")
+    page.locator("#dataset-source").click()
+    expect(size).to_be_hidden()
+    page.locator("#csv").fill("id\n42\n51")
+    expect(page.locator("#dataset-stats")).to_contain_text("2 rows")
+    page.locator("#dataset-preview").click()
+    expect(size).to_have_value("15")
+    expect(rows).to_have_count(2)
+    assert requests == [25, 25, 25]
+    page.locator("#reset-dataset").click()
+    expect(rows).to_have_count(7)
+    expect(size).to_have_value("15")
+    assert requests == [25, 25, 25, 25]
+
+
+def test_preview_keeps_small_cached_sizes_available_if_the_maximum_response_is_too_large(page, monkeypatch):
+    monkeypatch.setattr("app.MAX_RESPONSE_BYTES", 1_600)
+    requests = []
+
+    def record_preview(request):
+        if request.url.endswith("/api/dataset"):
+            requests.append(request.post_data_json["preview_rows"])
+
+    page.on("request", record_preview)
+    csv = "label_" + "a" * 90 + "\n" + "example\n" * 30
+    page.locator("#csv-file").set_input_files({
+        "name": "wide-preview.csv", "mimeType": "text/csv", "buffer": csv.encode(),
+    })
+    rows = page.locator("#preview tbody tr")
+    size = page.locator("#preview-size")
+    expect(rows).to_have_count(5)
+    assert requests == [25, 5]
+    size.select_option("25")
+    expect(page.locator("#dataset-error")).to_contain_text("Response error")
+    expect(rows).to_have_count(0)
+    size.select_option("5")
+    expect(page.locator("#dataset-error")).to_be_hidden()
+    expect(rows).to_have_count(5)
+    assert requests == [25, 5, 25]
 
 
 def test_uploaded_markup_is_text_in_the_editor_and_compiler_outputs(page):

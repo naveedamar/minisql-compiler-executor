@@ -57,7 +57,7 @@ if "MINISQL_MAX_REQUEST_BYTES" in environ:
 
 SAMPLE_CSV = Path(__file__).parent / "sample_products.csv"
 SAMPLE_TEXT = SAMPLE_CSV.read_text(encoding="utf-8") if SAMPLE_CSV.exists() else ""
-PREVIEW_ROWS = 6
+PREVIEW_SIZES = (5, 10, 15, 20, 25)
 
 
 @app.route("/")
@@ -66,6 +66,7 @@ def index():
         "index.html", sample_csv=SAMPLE_TEXT, upload_bytes=MAX_UPLOAD_BYTES,
         upload_mib=MAX_UPLOAD_BYTES // MIB, csv_chars=f"{MAX_CSV_CHARS:,}",
         csv_rows=f"{MAX_CSV_ROWS:,}", csv_columns=MAX_CSV_COLUMNS,
+        preview_sizes=PREVIEW_SIZES,
         request_bytes=app.config["MAX_CONTENT_LENGTH"], request_mib=MAX_REQUEST_BYTES // MIB,
     )
 
@@ -131,7 +132,7 @@ def api_json(payload, status=200):
         if len(body) + len(chunk) + 1 > MAX_RESPONSE_BYTES:
             advice = (
                 "Use LIMIT, select fewer columns, or simplify the query."
-                if request.endpoint == "api_run" else "Use shorter values or fewer columns in the CSV."
+                if request.endpoint == "api_run" else "Choose fewer preview rows, or use shorter values or fewer columns."
             )
             error = MiniSQLError("Response", f"The JSON response exceeds {MAX_RESPONSE_BYTES:,} bytes. {advice}")
             diagnostic = new_report() if request.endpoint == "api_run" else {}
@@ -163,12 +164,17 @@ def api_dataset():
         return api_options({"error": None})
 
     payload = read_json_fields("csv")
+    preview_rows = payload.get("preview_rows", PREVIEW_SIZES[0])
+    if type(preview_rows) is not int or preview_rows not in PREVIEW_SIZES:
+        choices = ", ".join(map(str, PREVIEW_SIZES))
+        raise BadRequest(f"'preview_rows' must be one of {choices}.")
+
     try:
         columns, raw_rows = read_csv(payload["csv"])
         schema = infer_schema(columns, raw_rows)
         rows = [
             {name: cast_value(row[name], schema[name]["type"]) for name in columns}
-            for row in raw_rows[:PREVIEW_ROWS]
+            for row in raw_rows[:preview_rows]
         ]
     except MiniSQLError as error:
         return api_json({"error": error.to_dict()}, 422)

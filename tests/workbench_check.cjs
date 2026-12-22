@@ -161,6 +161,8 @@ async function verify() {
   assert.equal(document.documentElement.dataset.theme, "dark");
   assert.match(byId("dataset-stats").textContent, /7 rows · 5 columns/);
   assert.match(byId("preview").innerHTML, /INT/);
+  assert.equal(byId("preview-size").value, "5");
+  assert.doesNotMatch(byId("preview").innerHTML, /Monitor/);
   assert.match(byId("result").innerHTML, /Laptop.*Desk Chair/);
   assert.match(byId("run-stats").textContent, /2 rows.*tokens.*ms round trip/);
   assert.match(byId("code-display").innerHTML, /sql-keyword/);
@@ -325,7 +327,7 @@ async function verify() {
   await tick();
   assert.equal(byId("dataset-name").textContent, "uploaded.csv");
   assert.match(byId("dataset-stats").textContent, /27 rows/);
-  assert.equal(byId("preview-limit").textContent, "First 6 rows");
+  assert.equal(byId("preview-size").value, "5");
   assert.match(byId("preview").innerHTML, /9007199254740993/);
 
   const dataset = byId("dataset-panel");

@@ -14,6 +14,8 @@
   const query = byId("query");
   const exampleSelect = byId("examples");
   const csv = byId("csv");
+  const previewSize = byId("preview-size");
+  const maxPreviewRows = Number(previewSize.getAttribute("data-max-rows"));
   const sampleCsv = csv.value;
   const editor = new Editor(query, byId("code-display"), byId("gutter"), byId("cursor-position"));
   const tree = new AstTree(byId);
@@ -62,6 +64,8 @@
   let uploadVersion = 0;
   let previewTimer;
   let previewRequest;
+  let datasetPreview = null;
+  let previewSizeLimited = false;
   let runRequest;
   let report = null;
   let resultPage = 0;
@@ -164,7 +168,7 @@
     byId("dataset-source").setAttribute("aria-pressed", String(view === "source"));
     byId("preview").hidden = view !== "preview";
     csv.hidden = view !== "source";
-    byId("preview-limit").hidden = view !== "preview" || !byId("preview-limit").textContent;
+    previewSize.hidden = view !== "preview";
     savePreferences();
   }
 
@@ -174,25 +178,43 @@
     name.title = name.textContent;
   }
 
-  async function updatePreview(source) {
+  function renderPreview() {
+    const { columns, rows, row_count, symbol_table } = datasetPreview;
+    byId("dataset-stats").textContent = count(row_count, "row") + " · " + count(columns.length, "column");
+    byId("preview").innerHTML = dataTable(columns, rows.slice(0, Number(previewSize.value)), { schema: symbol_table }) +
+      (rows.length ? "" : empty("This dataset contains headers and no data rows."));
+  }
+
+  function cancelPreviewRequest() {
     previewRequest?.abort();
+    previewRequest = null;
+  }
+
+  async function updatePreview(source, requestedRows = maxPreviewRows) {
+    cancelPreviewRequest();
     const task = new AbortController();
     previewRequest = task;
+    const load = rows => requestJSON(document.body.dataset.datasetUrl, { csv: source, preview_rows: rows }, task.signal);
     try {
-      const preview = await requestJSON(document.body.dataset.datasetUrl, { csv: source }, task.signal);
+      let preview = await load(requestedRows);
       if (previewRequest !== task) return;
+      if (preview.error?.phase === "Response") {
+        previewSizeLimited = true;
+        const selectedRows = Number(previewSize.value);
+        if (selectedRows < requestedRows) {
+          preview = await load(selectedRows);
+          if (previewRequest !== task) return;
+        }
+      }
       if (preview.error) {
         message("dataset-error", describeError(preview.error));
-        byId("dataset-stats").textContent = "Invalid dataset";
-        byId("preview").innerHTML = empty("Check the CSV source and try again.");
+        byId("dataset-stats").textContent = previewSizeLimited ? "Preview unavailable" : "Invalid dataset";
+        byId("preview").innerHTML = empty(previewSizeLimited ?
+          "Choose fewer preview rows or use a smaller CSV." : "Check the CSV source and try again.");
         return;
       }
-      byId("dataset-stats").textContent = count(preview.row_count, "row") + " · " + count(preview.columns.length, "column");
-      const limit = byId("preview-limit");
-      limit.textContent = preview.row_count > preview.rows.length ? "First " + preview.rows.length + " rows" : "";
-      limit.hidden = datasetView !== "preview" || !limit.textContent;
-      byId("preview").innerHTML = dataTable(preview.columns, preview.rows, { schema: preview.symbol_table }) +
-        (preview.rows.length ? "" : empty("This dataset contains headers and no data rows."));
+      datasetPreview = preview;
+      renderPreview();
     } catch {
       if (previewRequest !== task || task.signal.aborted) return;
       byId("dataset-stats").textContent = "Preview unavailable";
@@ -205,11 +227,10 @@
 
   function schedulePreview(delay = 0) {
     clearTimeout(previewTimer);
-    previewRequest?.abort();
-    previewRequest = null;
+    cancelPreviewRequest();
+    datasetPreview = null;
+    previewSizeLimited = false;
     message("dataset-error", "");
-    byId("preview-limit").textContent = "";
-    byId("preview-limit").hidden = true;
     const source = csv.value;
     if (!source.trim()) {
       byId("dataset-stats").textContent = "No data";
@@ -583,6 +604,20 @@
 
   on("dataset-preview", "click", () => setDatasetView("preview"));
   on("dataset-source", "click", () => setDatasetView("source"));
+  on("preview-size", "change", () => {
+    const size = Number(previewSize.value);
+    if (datasetPreview && datasetPreview.rows.length >= Math.min(size, datasetPreview.row_count)) {
+      if (previewSizeLimited) {
+        cancelPreviewRequest();
+        message("dataset-error", "");
+      }
+      renderPreview();
+    } else if (previewSizeLimited) {
+      message("dataset-error", "");
+      byId("preview").innerHTML = empty("Reading dataset…");
+      updatePreview(csv.value, size);
+    }
+  });
   on("choose-csv", "click", () => byId("csv-file").click());
   on("csv-file", "change", event => {
     upload(event.target.files[0]);

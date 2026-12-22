@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1.0
+
+- Added a dataset preview selector with a 5-row default and choices up to
+  25 rows. The workbench reuses loaded preview rows and preserves the
+  selected size when the dataset changes.
+- Fixed the example dropdown so it follows the SQL editor. It keeps the
+  example name, shows **Custom query** for edited SQL, and returns to
+  **Examples** when cleared.
+- Labeled results and diagnostics from an earlier run as **Previous run**
+  after inputs change.
+- Fixed horizontal overflow in the mobile header at 320 px.
+- Refined the dark theme with graphite surfaces and violet accents.
+- Updated the production URL and page metadata. [v1.1.0 release notes](docs/release-notes-v1.1.0.md)
+
 ## v1.0.0
 
 - Prepared the Flask application for Vercel Hobby’s native Python runtime

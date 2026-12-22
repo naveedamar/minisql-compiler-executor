@@ -4,20 +4,21 @@ MiniSQL is a teaching compiler and browser workbench for a small, read-only
 subset of SQL over CSV data. A single query returns its results and the
 intermediate artifacts that explain how the compiler produced them.
 
-**[Live Demo](https://minisql-tau.vercel.app/)**
+**[Live Demo](https://tryminisql.vercel.app/)**
 
 [![MiniSQL CI](https://github.com/naveedamar/minisql-compiler-executor/actions/workflows/ci.yml/badge.svg)](https://github.com/naveedamar/minisql-compiler-executor/actions/workflows/ci.yml)
-[![Release v1.0.0](https://img.shields.io/badge/release-v1.0.0-blue)](docs/release-notes-v1.0.0.md)
+[![Release v1.1.0](https://img.shields.io/badge/release-v1.1.0-blue)](docs/release-notes-v1.1.0.md)
 [![Python 3.12–3.14](https://img.shields.io/badge/Python-3.12%E2%80%933.14-3776AB?logo=python&logoColor=white)](https://devguide.python.org/versions/)
 [![Flask 3.x](https://img.shields.io/badge/Flask-3.x-3BABC3?logo=flask&logoColor=white)](https://flask.palletsprojects.com/en/stable/)
-[![Deployed on Vercel](https://img.shields.io/badge/Vercel-deployed-000000?logo=vercel&logoColor=white)](https://minisql-tau.vercel.app/)
+[![Deployed on Vercel](https://img.shields.io/badge/Vercel-deployed-000000?logo=vercel&logoColor=white)](https://tryminisql.vercel.app/)
 
 ## Features
 
 - Edit SQL with syntax highlighting, bracket matching, and source diagnostics.
   Run with **Ctrl+Enter** or **Cmd+Enter**.
 - Load the sample dataset, upload or drop a UTF-8 CSV, or edit the CSV source.
-  The preview shows up to six rows and types inferred from the entire dataset.
+  Preview the first 5 rows by default, or choose 10, 15, 20, or 25. Column
+  types and SQL execution use the entire dataset.
 - Step through tokens, interactive syntax trees, the symbol table, optimization
   rewrites, and execution operators. **Explain** runs the query and opens the plan.
 - Page through results, copy them, or export the complete result as CSV.
@@ -67,7 +68,7 @@ run automatically. The local Flask server starts with debug mode disabled.
 
 ## Deploy to Vercel Hobby
 
-MiniSQL v1.0.0 is live on Vercel Hobby. [Changelog](CHANGELOG.md)
+The production workbench runs on Vercel Hobby. [Changelog](CHANGELOG.md)
 
 1. Push the source to your GitHub repository and sign in to Vercel in your
    Hobby workspace.

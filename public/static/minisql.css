@@ -264,7 +264,8 @@ kbd {
 .dataset-meta { border-bottom: 1px solid var(--line-soft); }
 .file-details { min-width: 0; display: flex; flex-direction: column; }
 #dataset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.5 var(--mono); }
-.dataset-toolbar { padding-block: 6px; }
+.dataset-toolbar { flex-wrap: wrap; padding-block: 6px; }
+#preview-size { min-height: 30px; padding: 3px 6px; }
 .segmented { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 5px; background: var(--editor); }
 .segmented button { min-height: 26px; padding: 2px 8px; background: transparent; border-color: transparent; color: var(--muted); }
 .segmented [aria-pressed="true"] { border-color: var(--line); color: var(--text); background: var(--raised); }

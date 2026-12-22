@@ -1,6 +1,7 @@
 # MiniSQL HTTP API
 
-All requests are same-origin in the workbench. JSON body fields must be
+The production API is served from [tryminisql.vercel.app](https://tryminisql.vercel.app/).
+The workbench sends requests to the same origin. JSON body fields must be
 nonempty strings. Source positions are one-based and may be `null`.
 
 | Method and path | Behavior |
@@ -39,11 +40,13 @@ response budget. Non-finite floats serialize as JSON `null`.
 
 ## Preview a dataset
 
-Send a JSON object containing `csv`. A successful response includes
-`columns`, `symbol_table`, `rows`, `row_count`, and `error: null`. The preview
-includes up to six typed rows. Counts and type inference use the entire dataset.
-A CSV validation error from this route contains only the diagnostic under
-`error`.
+Send a JSON object containing `csv` and optionally an integer
+`preview_rows` of 5, 10, 15, 20, or 25. The default is 5. Unsupported values
+return HTTP 400. A successful response includes `columns`, `symbol_table`,
+`rows`, `row_count`, and `error: null`. The typed rows are returned in
+CSV order, up to the requested count. Counts and type inference use the
+entire dataset. A CSV validation error from this route contains only the
+diagnostic under `error`.
 
 ## Errors
 
@@ -83,7 +86,7 @@ are logged server-side.
 - If a complete report cannot fit, the API returns HTTP 422 with a
   `Response` diagnostic and no partial artifacts or results. Use `LIMIT`,
   select fewer columns, or simplify the SQL. For preview responses, try
-  shorter values or fewer columns.
+  fewer preview rows, shorter values, or fewer columns.
 
 Vercel applies its own default 4.5 MB limits to incoming bodies and
 non-streamed responses. A platform-level rejection can use Vercel’s error
