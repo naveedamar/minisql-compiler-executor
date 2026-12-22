@@ -342,8 +342,13 @@ dialog::backdrop { background: #090e18b0; }
   .dataset-content { min-height: 115px; }
 }
 @media (max-width: 490px) {
-  .topbar-inner { min-height: 56px; }
-  .header-actions { gap: 6px; font-size: 12px; }
+  .topbar-inner { min-height: 56px; padding-block: 4px; }
+  .header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    font-size: 12px;
+  }
   .header-actions .quiet { padding-inline: 4px; }
   .brand { font-size: 16px; gap: 7px; }
   .brand-mark { width: 28px; height: 28px; font-size: 12px; }
@@ -358,6 +363,11 @@ dialog::backdrop { background: #090e18b0; }
   .results-toolbar, .pagination { flex-wrap: wrap; }
   .status-inner { padding-block: 7px; }
   #cursor-position { white-space: nowrap; }
+}
+
+@media (max-width: 340px) {
+  .header-actions { column-gap: 4px; }
+  #theme { padding-inline: 5px; }
 }
 
 @media (forced-colors: active) {
